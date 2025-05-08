@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+"""combined_ui.py – Simple three‑tab GUI for connecting & controlling
+both the Fluke 418x IR furnace ("Furnace") and the camera.
+
+Tabs
+====
+1. **Connection**   – connect to both devices and see live LEDs + log
+2. **Camera**       – all camera commands + monitor‑mode LED
+3. **Furnace**      – all furnace commands + heater LED & units label
+4. **Data collcection will start collecting data from both samples
+
+The look‑and‑feel, button layout, and indicators are lifted directly from
+*TestCamera.py* and *TestCalibrator4181.py* but condensed into a single
+window so a student can run the whole lab from one script.
+"""
+
+from __future__ import annotations
+import tkinter as tk
+from tkinter import ttk, scrolledtext, messagebox
+import queue, threading, sys
+import csv
+import time
+import pathlib
+from CameraComunication1 import CameraCommunication
+from Calibrator4181 import Calibrator4181
+
+# ---------------------------------------------------------------------
+# Thread‑safe logger helper
+# ---------------------------------------------------------------------
+class GuiLogger:
+    def __init__(self, widget: scrolledtext.ScrolledText) -> None:
+        self.widget = widget
+        self.q: queue.Queue[str] = queue.Queue()
+        widget.after(100, self._pump)
+
+    def post(self, msg: str) -> None:
+        self.q.put(msg)
+
+    def _pump(self):
+        while True:
+            try:
+                msg = self.q.get_nowait()
+            except queue.Empty:
+                break
+            self.widget.configure(state="normal")
+            self.widget.insert("end", msg + "\n")
+            self.widget.see("end")
+            self.widget.configure(state="disabled")
+        self.widget.after(100, self._pump)
+
+# ---------------------------------------------------------------------
+# Main app
+# ---------------------------------------------------------------------
+class App(tk.Tk):
+    BTN = "Rounded.TButton"
+
+    MEAS_MAP = {
+        "Average": ("average", "AvgTemp"),
+        "Normal":  ("normal",  "NormTemp"),
+        "Peak":    ("peak",    "PeakTemp"),
+        "Valley":  ("valley",  "ValleyTemp"),
+        "Mesurment": ("measurement_start","Mesurment")
+        }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.title("Camera & Furnace Control")
+        self.geometry("820x600")
+
+        # --- Modern ttk style like original files --------------------
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(
+            self.BTN,
+            padding=6,
+            relief="flat",
+            borderwidth=0,
+            background="#006cbe",
+            foreground="#ffffff",
+            font=("Segoe UI", 10, "bold"),
+        )
+        style.map(
+            self.BTN,
+            background=[("active", "#008dff"), ("disabled", "#7aa5c7")],
+        )
+
+        # Notebook with 3 tabs
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, padx=6, pady=6)
+        self.nb = nb
+
+        # Device handles and threads
+        self.cam: CameraCommunication | None = None
+        self.fur: Calibrator4181         | None = None
+        self.threads: list[threading.Thread] = []
+
+        # Build pages
+        self._build_tab_connect()
+        self._build_tab_camera()
+        self._build_tab_furnace()
+        self._build_tab_data()
+        
+
+        # Disable control pages until devices connect
+        
+        nb.tab(1, state="disabled")
+        nb.tab(2, state="disabled")
+        
+        # nb.tab(3, if(np.tab_id.state=1 ==True and np.tab_id.state=1 ==True) state="enable" else: state ="disabled")
+
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    # =================================================================
+    # TAB 1 – CONNECT
+    # =================================================================
+    def _build_tab_connect(self):
+        page = ttk.Frame(self.nb)
+        self.nb.add(page, text="Connection")
+
+        # Camera connection ------------------------------------------------
+        cam_frame = ttk.LabelFrame(page, text="Camera", padding=10)
+        cam_frame.pack(fill="x", padx=6, pady=(10,4))
+
+        ttk.Label(cam_frame, text="Serial port:").grid(row=0, column=0, sticky="w")
+        self.ent_cam_port = ttk.Entry(cam_frame, width=18)
+        self.ent_cam_port.insert(0, "/dev/ttyUSB1" if sys.platform!="win32" else "COM4")
+        self.ent_cam_port.grid(row=0, column=1, padx=4)
+        ttk.Button(cam_frame, text="Connect", style=self.BTN, width=12,
+                   command=self._click_connect_cam).grid(row=0, column=2, padx=6)
+        self.cnv_cam_conn = tk.Canvas(cam_frame, width=16, height=16, highlightthickness=0)
+        self.led_cam_conn = self.cnv_cam_conn.create_oval(2,2,14,14,fill="#ff3b30")
+        self.cnv_cam_conn.grid(row=0, column=3)
+
+        # Furnace connection ----------------------------------------------
+        fur_frame = ttk.LabelFrame(page, text="Furnace (Fluke 418x)", padding=10)
+        fur_frame.pack(fill="x", padx=6, pady=(4,10))
+
+        ttk.Label(fur_frame, text="Serial port:").grid(row=0, column=0, sticky="w")
+        self.ent_fur_port = ttk.Entry(fur_frame, width=18)
+        self.ent_fur_port.insert(0, "/dev/ttyUSB0" if sys.platform!="win32" else "COM3")
+        self.ent_fur_port.grid(row=0, column=1, padx=4)
+        ttk.Button(fur_frame, text="Connect", style=self.BTN, width=12,
+                   command=self._click_connect_fur).grid(row=0, column=2, padx=6)
+        self.cnv_fur_conn = tk.Canvas(fur_frame, width=16, height=16, highlightthickness=0)
+        self.led_fur_conn = self.cnv_fur_conn.create_oval(2,2,14,14,fill="#ff3b30")
+        self.cnv_fur_conn.grid(row=0, column=3)
+
+        # Shared log -------------------------------------------------------
+        log = scrolledtext.ScrolledText(page, state="disabled", height=10, font=("Consolas", 9))
+        log.pack(fill="both", expand=True, padx=6, pady=6)
+        self.log_conn = GuiLogger(log)
+
+    # -----------------------------------------------------------------
+    # Connection helpers
+    # -----------------------------------------------------------------
+    def _click_connect_cam(self):
+        port = self.ent_cam_port.get().strip()
+        if not port:
+            messagebox.showwarning("Port required", "Enter camera port.")
+            return
+        t = threading.Thread(target=self._worker_connect_cam, args=(port,), daemon=True)
+        t.start(); self.threads.append(t)
+
+    def _worker_connect_cam(self, port: str):
+        self.log_conn.post(f"[GUI] Connecting CAMERA at {port} …")
+        try:
+            cam = CameraCommunication(port)
+            cam.open()
+            status = cam.status_request()
+            self.cam = cam
+            self.log_conn.post(f"[CAM] Status → {status}")
+            self.after(0, lambda: self._set_led(self.cnv_cam_conn, self.led_cam_conn, True))
+            self.after(0, lambda: self.nb.tab(1, state="normal"))
+        except Exception as e:
+            self.log_conn.post(f"[ERROR] Camera: {e}")
+            self.after(0, lambda: self._set_led(self.cnv_cam_conn, self.led_cam_conn, False))
+
+    def _click_connect_fur(self):
+        port = self.ent_fur_port.get().strip()
+        if not port:
+            messagebox.showwarning("Port required", "Enter furnace port.")
+            return
+        t = threading.Thread(target=self._worker_connect_fur, args=(port,), daemon=True)
+        t.start(); self.threads.append(t)
+
+    def _worker_connect_fur(self, port: str):
+        self.log_conn.post(f"[GUI] Connecting FURNACE at {port} …")
+        try:
+            fur = Calibrator4181(port)
+            fur.open()
+            idn = fur.idn()
+            self.fur = fur
+            self.log_conn.post(f"[FUR] {idn}")
+            self.after(0, lambda: self._set_led(self.cnv_fur_conn, self.led_fur_conn, True))
+            self.after(0, lambda: self.nb.tab(2, state="normal"))
+        except Exception as e:
+            self.log_conn.post(f"[ERROR] Furnace: {e}")
+            self.after(0, lambda: self._set_led(self.cnv_fur_conn, self.led_fur_conn, False))
+
+    def _set_led(self, canvas: tk.Canvas, item: int, on: bool):
+        canvas.itemconfig(item, fill="#34c759" if on else "#ff3b30")
+
+    # =================================================================
+    # TAB 2 – CAMERA control
+    # =================================================================
+    def _build_tab_camera(self):
+        page = ttk.Frame(self.nb)
+        self.nb.add(page, text="Camera")
+
+        # Monitor‑mode LED on top bar
+        top_bar = ttk.Frame(page, padding=(10,4))
+        top_bar.pack(fill="x")
+        ttk.Label(top_bar, text="Monitor Mode:").pack(side="left")
+        self.cnv_mon = tk.Canvas(top_bar, width=16, height=16, highlightthickness=0)
+        self.led_mon = self.cnv_mon.create_oval(2,2,14,14,fill="#ff3b30")
+        self.cnv_mon.pack(side="left", padx=(4,0))
+
+        # 3‑column command layout (from original)
+        columns = ttk.Frame(page, padding=10)
+        columns.pack(fill="both", expand=False)
+        lf_init = ttk.LabelFrame(columns, text="Initialization", padding=8)
+        lf_setup = ttk.LabelFrame(columns, text="Setup",        padding=8)
+        lf_meas  = ttk.LabelFrame(columns, text="Measurements",  padding=8)
+        lf_init.grid(row=0, column=0, sticky="nsew", padx=(0,8))
+        lf_setup.grid(row=0, column=1, sticky="nsew", padx=(0,8))
+        lf_meas.grid(row=0, column=2, sticky="nsew")
+        for c in range(3):
+            columns.columnconfigure(c, weight=1)
+
+        # -- Init buttons
+        row = 0
+        self._add_btn(lf_init, "Auto Focus",      self._cam_cmd_auto_focus,   row); row+=1
+        self._add_btn(lf_init, "Alarm Settings",  self._cam_cmd_alarm_settings,row); row+=1
+        self._add_btn(lf_init, "Enter Monitor",   self._cam_cmd_enter_monitor,row); row+=1
+        self._add_btn(lf_init, "Cancel Monitor",  self._cam_cmd_cancel_monitor,row); row+=1
+        self._add_btn(lf_init, "Status",          self._cam_cmd_status,       row); row+=1
+
+        # -- Setup buttons
+        row = 0
+        frm_limits = ttk.Frame(lf_setup)
+        frm_limits.grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Button(frm_limits, text="Set Limits", style=self.BTN, width=15,
+                   command=self._cam_cmd_set_limits).grid(row=0, column=0, padx=(0,4))
+        self.ent_upper = ttk.Entry(frm_limits, width=6); self.ent_upper.insert(0,"100")
+        self.ent_upper.grid(row=0, column=1, padx=(0,4))
+        self.ent_lower = ttk.Entry(frm_limits, width=6); self.ent_lower.insert(0,"0")
+        self.ent_lower.grid(row=0, column=2)
+        row += 1
+        frm_em = ttk.Frame(lf_setup)
+        frm_em.grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Button(frm_em, text="Set Emissivity", style=self.BTN, width=15,
+                   command=self._cam_cmd_set_emissivity).grid(row=0, column=0, padx=(0,4))
+        self.ent_em = ttk.Entry(frm_em, width=5); self.ent_em.insert(0,"0.97")
+        self.ent_em.grid(row=0, column=1)
+
+        # -- Measurement buttons
+        row = 0
+        for label,method in [("Average","average"),("Start","measurement_start"),
+                             ("Normal","normal"),("Peak","peak"),("Valley","valley")]:
+            self._add_btn(lf_meas, label,
+                           lambda m=method,l=label: self._cam_run_driver(m,l), row)
+            row += 1
+
+        # Log for this tab
+        log = scrolledtext.ScrolledText(page, state="disabled", height=10, font=("Consolas",9))
+        log.pack(fill="both", expand=True, padx=6, pady=(8,6))
+        self.log_cam = GuiLogger(log)
+
+    # --- Camera command wrappers ------------------------------------
+    def _cam_cmd_auto_focus(self):      self._cam_run_driver("auto_focus", "AutoFocus")
+    def _cam_cmd_alarm_settings(self):  self._cam_run_driver("alarm_settings", "AlarmSettings")
+    def _cam_cmd_enter_monitor(self):   self._cam_run_driver("enter_monitor_mode", "EnterMonitor",
+                                             gui_callback=lambda: self._set_led(self.cnv_mon, self.led_mon, True))
+    def _cam_cmd_cancel_monitor(self):  self._cam_run_driver("cancel_monitor_mode", "CancelMonitor",
+                                             gui_callback=lambda: self._set_led(self.cnv_mon, self.led_mon, False))
+    def _cam_cmd_status(self):          self._cam_run_driver("status_request", "Status")
+
+    def _cam_cmd_set_limits(self):
+        if not self.cam:
+            messagebox.showinfo("Not connected", "Connect camera first.")
+            return
+        try:
+            upper = float(self.ent_upper.get().strip()); lower = float(self.ent_lower.get().strip())
+        except ValueError:
+            messagebox.showwarning("Limits", "Enter numeric upper & lower")
+            return
+        def task():
+            try:
+                self.cam.set_value_limit(upper, lower)
+                self.log_cam.post("[CAM] SetLimits → OK")
+            except Exception as e:
+                self.log_cam.post(f"[ERROR] SetLimits: {e}")
+        threading.Thread(target=task, daemon=True).start()
+
+    def _cam_cmd_set_emissivity(self):
+        if not self.cam:
+            messagebox.showinfo("Not connected", "Connect camera first.")
+            return
+        try:
+            em = float(self.ent_em.get().strip())
+        except ValueError:
+            messagebox.showwarning("Emissivity", "Enter numeric emissivity 0.80‑1.00")
+            return
+        self._cam_run_driver("set_emissivity", f"SetEmissivity {em}", value=em)
+
+    #def _cam_run_driver(self, method_name, label, *, value=None, gui_callback=None):
+    def _cam_run_driver(
+            self,
+            method_name: str,
+            label: str,
+            *,
+            value=None,
+            gui_callback=None,
+            result_callback=None,
+            block: bool = False          # <-- NEW
+        ):
+        """Call a camera method.
+
+        • block=False  -> run in a background thread (keeps GUI responsive)
+        • block=True   -> run *now* and return the value (use in worker threads)
+        """
+
+        if not self.cam:
+            messagebox.showinfo("Not connected", "Connect camera first.")
+            return None
+
+        def task():
+            try:
+                fn  = getattr(self.cam, method_name)
+                res = fn(value) if value is not None else fn()
+                log = f"[CAM] {label} → {res if res is not None else 'OK'}"
+            except Exception as e:
+                res, log = e, f"[ERROR] {label}: {e}"
+
+            # logging is always done in the GUI thread
+            self.after(0, lambda m=log: self.log_cam.post(m))
+
+            # optional hooks
+            if gui_callback:
+                self.after(0, gui_callback)
+            if result_callback:
+                self.after(0, lambda r=res: result_callback(r))
+
+            return res
+
+        # ── choose sync or async ────────────────────────────────────────────
+        if block:
+            return task()                       # execute now, give caller the value
+        else:
+            threading.Thread(target=task, daemon=True).start()
+            return None                         # async call returns immediately
+
+
+    # =================================================================
+    # TAB 3 – FURNACE control
+    # =================================================================
+    def _build_tab_furnace(self):
+        page = ttk.Frame(self.nb)
+        self.nb.add(page, text="Furnace")
+
+        columns = ttk.Frame(page, padding=10)
+        columns.pack(fill="both", expand=False)
+        lf_init  = ttk.LabelFrame(columns, text="Initialization", padding=8)
+        lf_setup = ttk.LabelFrame(columns, text="Setup",          padding=8)
+        lf_meas  = ttk.LabelFrame(columns, text="Measurements",   padding=8)
+        lf_init.grid(row=0, column=0, sticky="nsew", padx=(0,8))
+        lf_setup.grid(row=0, column=1, sticky="nsew", padx=(0,8))
+        lf_meas.grid(row=0, column=2, sticky="nsew")
+        for c in range(3): columns.columnconfigure(c, weight=1)
+
+        # Heater LED
+        self.cnv_htr = tk.Canvas(lf_init, width=14, height=14, highlightthickness=0)
+        self.led_htr = self.cnv_htr.create_oval(2,2,12,12,fill="#ff3b30")
+
+        # -- Init buttons
+        row=0
+        self._add_btn(lf_init, "Identify", lambda: self._fur_run_driver("idn","Identify"), row); row+=1
+        frm_htr = ttk.Frame(lf_init)
+        frm_htr.grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Button(frm_htr, text="Heater On", style=self.BTN,
+                   command=lambda: self._fur_cmd_heater(True)).grid(row=0,column=0, pady=2)
+        ttk.Button(frm_htr, text="Heater Off", style=self.BTN,
+                   command=lambda: self._fur_cmd_heater(False)).grid(row=1,column=0, pady=2)
+        self.cnv_htr.grid(row=0,column=1,rowspan=2,padx=6)
+        row+=1
+        frm_units = ttk.Frame(lf_init)
+        frm_units.grid(row=row,column=0,sticky="w", pady=4)
+        ttk.Button(frm_units, text="Set Units", style=self.BTN,
+                   command=self._fur_cmd_set_units).grid(row=0,column=0,padx=(0,4))
+        self.ent_units = ttk.Entry(frm_units, width=4); self.ent_units.insert(0,"C")
+        self.ent_units.grid(row=0,column=1,padx=(0,4))
+        self.var_units = tk.StringVar(value="—")
+        ttk.Label(frm_units, textvariable=self.var_units, font=("Segoe UI",10,"bold")).grid(row=0,column=2)
+        row+=1
+        self._add_btn(lf_init, "Beep", lambda: self._fur_run_driver("beep","Beep"), row); row+=1
+        self._add_btn(lf_init, "Last Error", lambda: self._fur_run_driver("last_error","LastError"), row)
+
+        # -- Setup buttons
+        row=0
+        frm_sp = ttk.Frame(lf_setup)
+        frm_sp.grid(row=row,column=0,sticky="w", pady=4)
+        ttk.Button(frm_sp, text="Set Set‑point", style=self.BTN,
+                   command=self._fur_cmd_set_setpoint).grid(row=0,column=0,padx=(0,4))
+        self.ent_sp = ttk.Entry(frm_sp, width=6); self.ent_sp.insert(0,"50.0")
+        self.ent_sp.grid(row=0,column=1)
+        row+=1
+        frm_em = ttk.Frame(lf_setup)
+        frm_em.grid(row=row,column=0,sticky="w", pady=4)
+        ttk.Button(frm_em, text="Set Emissivity", style=self.BTN,
+                   command=self._fur_cmd_set_emiss).grid(row=0,column=0,padx=(0,4))
+        self.ent_em_fur = ttk.Entry(frm_em, width=5); self.ent_em_fur.insert(0,"0.97")
+        self.ent_em_fur.grid(row=0,column=1)
+
+        # -- Measurement buttons
+        row=0
+        meas_btns=[("Read Temp","read_temperature"),("Read Block","read_block_temp"),
+                   ("Get Set‑point","get_setpoint"),("Heater Duty","heater_duty"),
+                   ("Is Stable?","is_stable")]
+        for lbl,meth in meas_btns:
+            self._add_btn(lf_meas, lbl,
+                           lambda m=meth,l=lbl: self._fur_run_driver(m,l), row)
+            row+=1
+
+        # Log
+        log = scrolledtext.ScrolledText(page, state="disabled", height=10, font=("Consolas",9))
+        log.pack(fill="both", expand=True, padx=6, pady=(8,6))
+        self.log_fur = GuiLogger(log)
+
+    # --- Furnace command helpers ------------------------------------
+    def _fur_cmd_heater(self, on: bool):
+        label="HeaterOn" if on else "HeaterOff"; method="heater_on" if on else "heater_off"
+        self._fur_run_driver(method,label, gui_callback=lambda: self._set_led(self.cnv_htr, self.led_htr, on))
+
+    def _fur_cmd_set_units(self):
+        units=self.ent_units.get().strip().upper()
+        if units not in ("C","F"):
+            messagebox.showwarning("Units","Enter C or F"); return
+        self._fur_run_driver("set_units",f"SetUnits {units}", value=units,
+                              gui_callback=lambda:self.var_units.set(units))
+
+    def _fur_cmd_set_setpoint(self):
+        try: sp=float(self.ent_sp.get().strip())
+        except ValueError:
+            messagebox.showwarning("Set‑point","Enter numeric set‑point"); return
+        self._fur_run_driver("set_setpoint",f"SetSetpoint {sp}", value=sp)
+
+    def _fur_cmd_set_emiss(self):
+        try: em=float(self.ent_em_fur.get().strip())
+        except ValueError:
+            messagebox.showwarning("Emissivity","Enter numeric emissivity 0.90‑1.00"); return
+        self._fur_run_driver("set_emissivity",f"SetEmissivity {em}", value=em)
+
+    def _fur_run_driver(self, method_name, label, *, value=None, gui_callback=None):
+        if not self.fur:
+            messagebox.showinfo("Not connected","Connect furnace first."); return
+        def task():
+            try:
+                res=getattr(self.fur, method_name)(value) if value is not None else getattr(self.fur, method_name)()
+                if gui_callback: self.after(0, gui_callback)
+                self.log_fur.post(f"[FUR] {label} → {res if res is not None else 'OK'}")
+                return res
+            except Exception as e:
+                self.log_fur.post(f"[ERROR] {label}: {e}")
+        threading.Thread(target=task, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    #  Global mapping ‒ camera measurement → (driver method, CSV column)
+    # ------------------------------------------------------------------
+    
+
+    # ------------------------------------------------------------------
+    # TAB 4 – DATA COLLECTION  (inputs on row‑1, buttons on row‑2)
+    # ------------------------------------------------------------------
+
+    def _build_tab_data(self):
+        """
+        Adds a *Data* tab with:
+        • Row 1 – file‑path, sample‑time, camera‑value dropdown
+        • Row 2 – Start / Stop buttons and recording LED
+        • A scrolling log underneath
+        """
+        
+        page = ttk.Frame(self.nb)
+        self.nb.add(page, text="Data")
+
+        # ---------- Row 1 : file path, sample time, camera value ----------
+        row1 = ttk.Frame(page, padding=(10, 6))
+        row1.pack(fill="x")
+
+        ttk.Label(row1, text="CSV path:").pack(side="left")
+        self.ent_csv = ttk.Entry(row1, width=28)
+        self.ent_csv.insert(0, "./DATA_COLLECTED.csv")
+        self.ent_csv.pack(side="left", padx=(2, 12))
+
+        ttk.Label(row1, text="Sample time [s]:").pack(side="left")
+        self.ent_dt = ttk.Entry(row1, width=6)
+        self.ent_dt.insert(0, "1.0")
+        self.ent_dt.pack(side="left", padx=(2, 12))
+
+        ttk.Label(row1, text="Camera value:").pack(side="left")
+        self.cmb_meas = ttk.Combobox(
+            row1, values=list(self.MEAS_MAP.keys()), state="readonly", width=10)
+        self.cmb_meas.current(0)  # default = "Average"
+        self.cmb_meas.pack(side="left")
+
+        # ---------- Row 2 : buttons + LED ---------------------------------
+        row2 = ttk.Frame(page, padding=(10, 0))
+        row2.pack(fill="x")
+
+        ttk.Button(row2, text="Start Capture", style=self.BTN, width=15,
+                command=self._data_start_capture).pack(side="left", padx=4)
+        ttk.Button(row2, text="Stop Capture",  style=self.BTN, width=15,
+                command=self._data_stop_capture).pack(side="left", padx=4)
+
+        ttk.Label(row2, text="Recording:").pack(side="left", padx=(12, 2))
+        self.cnv_rec = tk.Canvas(row2, width=16, height=16, highlightthickness=0)
+        self.led_rec = self.cnv_rec.create_oval(2, 2, 14, 14, fill="#ff3b30")
+        self.cnv_rec.pack(side="left")
+
+        # ---------- Log widget -------------------------------------------
+        log = scrolledtext.ScrolledText(
+            page, state="disabled", height=12, font=("Consolas", 9))
+        log.pack(fill="both", expand=True, padx=6, pady=6)
+        self.log_data = GuiLogger(log)
+
+        # Background‑thread handle
+        self._data_thread: threading.Thread | None = None
+        self._data_stop_flag = threading.Event()
+
+    # ------------------------------------------------------------------
+    # DATA‑COLLECTION helpers
+    # ------------------------------------------------------------------
+
+    def _data_start_capture(self):
+        if self._data_thread and self._data_thread.is_alive():
+            messagebox.showinfo("Capture", "Already running.")
+            return
+
+        # ── Read & validate parameters ──────────────────────────────────
+        csv_path = pathlib.Path(self.ent_csv.get().strip() or "./DATA_COLLECTED.csv")
+        try:
+            dt = float(self.ent_dt.get().strip())
+            if dt <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Sample time", "Enter a positive number.")
+            return
+
+        # camera measurement selection
+        sel = self.cmb_meas.get() or "Normal"
+        self._meas_method, self._meas_label = self.MEAS_MAP.get(sel, self.MEAS_MAP["Normal"])
+
+        # ── Open file ───────────────────────────────────────────────────
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._data_csv = open(csv_path, "w", newline="")
+        except OSError as e:
+            messagebox.showerror("File error", f"Cannot open file:\n{e}")
+            return
+
+        self._csv_writer = csv.writer(self._data_csv)
+        self._csv_writer.writerow(["timestamp", self._meas_label, "BlockTemp", "FurnaceTemp"])
+
+        # ── Start worker thread ─────────────────────────────────────────
+        self._data_stop_flag.clear()
+        self._data_thread = threading.Thread(target=self._acquire_loop, args=(dt,), daemon=True)
+        self._data_thread.start()
+
+        # UI feedback
+        self._set_led(self.cnv_rec, self.led_rec, True)
+        self.log_data.post(f"[DATA] Capture started → {csv_path}  (dt={dt}s, {sel})")
+
+
+    def _data_stop_capture(self):
+        if not (self._data_thread and self._data_thread.is_alive()):
+            return
+        self._data_stop_flag.set()
+        self._data_thread.join()
+        self._data_csv.close()
+        self._set_led(self.cnv_rec, self.led_rec, False)
+        self.log_data.post("[DATA] Capture stopped.")
+
+    # ------------------------------------------------------------------
+
+    #def _acquire_loop(self, dt: float):
+    def _acquire_loop(self, dt: float):
+        """Worker thread – polls devices and appends to CSV."""
+        while not self._data_stop_flag.is_set():
+            ts = time.time()
+
+            cam_val = self._cam_run_driver(
+                method_name=self._meas_method,
+                label=self._meas_label,
+                block=True          # ← run *in this thread* and get the value
+            )
+            blk_tmp = self._fur_run_driver("get_block_temp",   "BlockTemp")#,  block=True)
+            fur_tmp = self._fur_run_driver("get_furnace_temp", "FurnaceTemp")#, block=True)
+
+            self._csv_writer.writerow([ts, cam_val, blk_tmp, fur_tmp])
+            self.log_data.post(
+                f"[DATA] {time.strftime('%H:%M:%S', time.localtime(ts))} "
+                f"{self._meas_label}={cam_val}  BlockTemp={blk_tmp}  FurnaceTemp={fur_tmp}"
+            )
+
+            time.sleep(dt)
+
+        def Inicialise_system(self):
+            self._cam_run_driver("auto_focus", "AutoFocus")
+            time.sleep(0.5)
+            self._cam_run_driver("enter_monitor_mode", "EnterMonitor", gui_callback=lambda: self._set_led(self.cnv_mon, self.led_mon, True))
+            time.sleep(0.5)
+            self._fur_cmd_heater(True)
+            time.sleep(0.5)
+
+
+
+
+
+
+
+
+
+
+    
+
+    # -----------------------------------------------------------------
+    # Misc helpers
+    # -----------------------------------------------------------------
+    def _add_btn(self, parent, text, cmd, row):
+        ttk.Button(parent, text=text, style=self.BTN, width=15, command=cmd)\
+            .grid(row=row, column=0, sticky="w", pady=4, padx=(0,4))
+
+    def _on_close(self):
+        for t in self.threads:
+            t.join(timeout=0.1)
+        if self.cam: self.cam.close()
+        if self.fur: self.fur.close()
+        self.destroy()
+
+# ---------------------------------------------------------------------
+if __name__ == "__main__":
+    App().mainloop()

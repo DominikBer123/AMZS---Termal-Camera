@@ -1,0 +1,122 @@
+AF
+ >> b'OK!\r\n'AR
+ >> b'E33\r\n'AS&S 100S   0S
+ >> b'OK!\r\n'ES&0.30
+ >> b'E33\r\n'SR
+ >> b'OK!\r\n'AF
+ >> b'OK!\r\n'AR
+ >> b'E33\r\n'AS&S 100S   0S
+ >> b'OK!\r\n'ES&0.30
+ >> b'E33\r\n'SR
+ >> b'OK!\r\n'AF
+ >> b'DF?\r\n'
+AR
+ >> b'S 100S   0S\r\n'
+AS&S 100S   0S
+ >> b'S 100S   0S\r\n'
+ES&0.30
+ >> b'E33\r\n'
+SR
+ >> b'OK!\r\n'
+AVRG
+ >> b'OK!\r\n'
+CE
+ >> b'OK!\r\n'
+CS
+ >> b'OK!\r\n'
+ES&0.30
+ >> b'OK!\r\n'
+SR
+ >> b'OK!\r\n'
+AF
+ >> b'OK!\r\n'
+AR
+ >> b'S 100S   0S\r\n'
+AS&S 100S   0S
+ >> b'E33\r\n'
+ES&0.30
+ >> b'OK!\r\n'
+SR
+ >> b'OK!\r\n'
+AVRG
+ >> b'OK!\r\n'
+CE
+ >> b'OK!\r\n'
+CS
+ >> b'OK!\r\n'
+ES&0.30
+ >> b'OK!\r\n'
+SR
+ >> b'E33\r\n'
+AF
+ >> b'LGC 21.6\r\n'
+AR
+ >> b'S 100S   0S\r\n'
+AS&S 100S   0S
+ >> b'S 100S   0S\r\n'
+ES&0.30
+ >> b'E33\r\n'
+SR
+ >> b'OK!\r\n'
+AVRG
+ >> b'OK!\r\n'
+CE
+ >> b'OK!\r\n'
+CS
+ >> b'OK!\r\n'
+MS
+ >> b'OK!\r\n'
+NRML
+ >> b'OK!\r\n'
+PEAK
+ >> b'E33\r\n'
+VLLY
+ >> b'E34\r\n'
+AF
+ >> b'OK!\r\n'
+AR
+ >> b'LVC 21.0\r\n'
+AS&S 100S   0S
+ >> b'LVC 21.0\r\n'
+ES&0.30
+ >> b'LVC 21.0\r\n'
+SR
+ >> b'S 100S   0S\r\n'
+AVRG
+ >> b'S 100S   0S\r\n'
+CE
+ >> b'E33\r\n'
+CS
+ >> b'LVC 21.0\r\n'
+MS
+ >> b'LVC 21.0\r\n'
+NRML
+ >> b'LVC 21.0\r\n'
+PEAK
+ >> b'OK!\r\n'
+VLLY
+ >> b'OK!\r\n'
+AF
+ >> b'OK!\r\n'
+AR
+ >> b'LVC 20.9\r\n'
+AS&S 100S   0S
+ >> b'LVC 20.9\r\n'
+ES&0.30
+ >> b'LVC 20.9\r\n'
+SR
+ >> b'S 100S   0S\r\n'
+AVRG
+ >> b'S 100S   0S\r\n'
+CE
+ >> b'E33\r\n'
+CS
+ >> b'LVC 20.9\r\n'
+MS
+ >> b'LVC 20.9\r\n'
+NRML
+ >> b'LVC 20.9\r\n'
+PEAK
+ >> b'OK!\r\n'
+VLLY
+ >> b'OK!\r\n'

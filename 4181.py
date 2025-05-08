@@ -1,0 +1,21 @@
+COMMON_COMMAND_NAMES: list[str] = [
+    "Identify",
+    "ReadTemperature",
+    "ReadBlockTemp",
+    "SetSetpoint",
+    "GetSetpoint",
+    "IsStable",
+    "HeaterOn",
+    "HeaterOff",
+    "HeaterState",      # OUTP:STAT?
+    "HeaterDuty",
+    "SetEmissivity",
+    "SetUnits",
+    "LastError",
+    "LoginPassword",
+    "Logout",
+    "SetBaud",
+    "ToggleLinefeed",
+    "FirmwareVersion",
+    "Beep",
+]
