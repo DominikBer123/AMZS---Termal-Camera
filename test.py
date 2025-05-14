@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""combined_ui.py –Simple three‑tab GUI for connecting & controlling
+"""combined_ui.py  -Simple three‑tab GUI for connecting & controlling
 both the Fluke418x IR furnace ("Furnace") and the camera.
 
 Tabs
 ====
-1. **Connection**   – connect to both devices and see live LEDs + log
-2. **Camera**       – all camera commands + monitor‑mode LED
-3. **Furnace**      – all furnace commands + heater LED & units label
+1. **Connection**    - connect to both devices and see live LEDs + log
+2. **Camera**        - all camera commands + monitor‑mode LED
+3. **Furnace**       - all furnace commands + heater LED & units label
 4. **Data collcection will start collecting data from both samples
 
 The look‑and‑feel, button layout, and indicators are lifted directly from
@@ -27,6 +27,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 from matplotlib.dates import DateFormatter
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from datetime import datetime
 
 # ---------------------------------------------------------------------
 # Thread‑safe logger helper
@@ -117,7 +118,7 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # =================================================================
-    # TAB 1 –CONNECT
+    # TAB 1  -CONNECT
     # =================================================================
     def _build_tab_connect(self):
         page = ttk.Frame(self.nb)
@@ -207,7 +208,7 @@ class App(tk.Tk):
         canvas.itemconfig(item, fill="#34c759" if on else "#ff3b30")
 
     # =================================================================
-    # TAB 2 –CAMERA control
+    # TAB 2  -CAMERA control
     # =================================================================
     def _build_tab_camera(self):
         page = ttk.Frame(self.nb)
@@ -321,7 +322,6 @@ class App(tk.Tk):
             block: bool = False          # <-- NEW
         ):
         """Call a camera method.
-
         • block=False  -> run in a background thread (keeps GUI responsive)
         • block=True   -> run *now* and return the value (use in worker threads)
         """
@@ -358,7 +358,7 @@ class App(tk.Tk):
 
 
     # =================================================================
-    # TAB 3 –FURNACE control
+    # TAB 3  -FURNACE control
     # =================================================================
     def _build_tab_furnace(self):
         page = ttk.Frame(self.nb)
@@ -475,14 +475,14 @@ class App(tk.Tk):
     
 
     # ------------------------------------------------------------------
-    # TAB 4 – DATA COLLECTION  (inputs on row‑1, buttons on row‑2)
+    # TAB 4  - DATA COLLECTION  (inputs on row‑1, buttons on row‑2)
     # ------------------------------------------------------------------
 
     def _build_tab_data_colection(self):
         """
         Adds a *Data* tab with:
-        • Row1– file‑path, sample‑time, camera‑value dropdown
-        • Row2– Start / Stop buttons and recording LED
+        • Row1 - file‑path, sample‑time, camera‑value dropdown
+        • Row2 - Start / Stop buttons and recording LED
         • A scrolling log underneath
         """
         
@@ -591,43 +591,43 @@ class App(tk.Tk):
 
     #def _acquire_loop(self, dt: float):
     def _acquire_loop(self, dt: float):
-        """Worker thread – polls devices and appends to CSV."""
+        """Worker thread — polls devices and appends to CSV with full timestamp + ms."""
         while not self._data_stop_flag.is_set():
-            ts = time.time()
+            now = datetime.now()
+            # e.g. '2025-05-14 11:02:03.123'
+            ts_str = now.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
+            # grab measurement, block temp, furnace temp
             cam_val = self._cam_run_driver(
                 method_name=self._meas_method,
                 label=self._meas_label,
-                block=True          # ← run *in this thread* and get the value
+                block=True
             )
-            blk_tmp = self._fur_run_driver("get_block_temp",   "BlockTemp")#,  block=True)
-            fur_tmp = self._fur_run_driver("get_furnace_temp", "FurnaceTemp")#, block=True)
+            blk_tmp = self._fur_run_driver("get_block_temp", "BlockTemp")
+            fur_tmp = self._fur_run_driver("get_furnace_temp", "FurnaceTemp")
 
-            self._csv_writer.writerow([ts, cam_val, blk_tmp, fur_tmp])
+            # write the timestamp with milliseconds
+            self._csv_writer.writerow([ts_str, cam_val, blk_tmp, fur_tmp])
+
+            # log with the exact same timestamp
             self.log_data.post(
-                f"[DATA] {time.strftime('%H:%M:%S', time.localtime(ts))} "
+                f"[DATA] {ts_str} "
                 f"{self._meas_label}={cam_val}  BlockTemp={blk_tmp}  FurnaceTemp={fur_tmp}"
             )
 
             time.sleep(dt)
 
-        def Inicialise_system(self):
-            self._cam_run_driver("auto_focus", "AutoFocus")
-            time.sleep(0.5)
-            self._cam_run_driver("enter_monitor_mode", "EnterMonitor", gui_callback=lambda: self._set_led(self.cnv_mon, self.led_mon, True))
-            time.sleep(0.5)
-            self._fur_cmd_heater(True)
-            time.sleep(0.5)
+
     # ------------------------------------------------------------------
     # Tab 5 DATA COLLECTION
     # ------------------------------------------------------------------
     def _build_tab_data_analysis(self):
         """
         Adds a *Data Analysis* tab with:
-        • Row1– CSV path entry + Load button
-        • Row2– Statistic buttons (Mean, StdDev, Min/Max, Median, Correlation)
-        • Row3– Scrolled text displaying results
-        • Row4– Embedded matplotlib canvas with time-series plot
+        • Row1 - CSV path entry + Load button
+        • Row2 - Statistic buttons (Mean, StdDev, Min/Max, Median, Correlation)
+        • Row3 - Scrolled text displaying results
+        • Row4 - Embedded matplotlib canvas with time-series plot
         """
         page = ttk.Frame(self.nb)
         self.nb.add(page, text="Data Analysis")
