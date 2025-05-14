@@ -615,7 +615,7 @@ class App(tk.Tk):
     #def _acquire_loop(self, dt: float):
     def _acquire_loop(self, dt: float):
         """Worker thread — polls devices and appends to CSV with full timestamp + ms."""
-        from datetime import datetime
+
         while not self._data_stop_flag.is_set():
             now = datetime.now()
             ts_str = now.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
