@@ -43,8 +43,8 @@ COMMAND_MAP: Dict[str, str] = {
     # --- Initialisation / setup ---------------------------------------
     "auto_focus":                "AF",
     "alarm_settings":               "AR",
-    "set_value_limit":           "AS&S {upper}S {lower}S",   # upper & lower limits
-    "set_emissivity":            "ES&{value}",
+    "set_value_limit":           "AS&S{upper}S{lower}S",   # upper & lower limits
+    "set_emissivity":            "ES&{value:.2f}",
     "cancel_monitor_mode":       "CE",
     "enter_monitor_mode":        "CS",
     "status_request":            "SR",
@@ -141,13 +141,24 @@ class CameraCommunication:
     def alarm_settings(self) -> None:
         self.write(COMMAND_MAP["alarm_settings"])
 
+#    def set_value_limit(self, upper: int, lower: int) -> None:
+#        self.write(COMMAND_MAP["set_value_limit"].format(upper=upper, lower=lower))
+
     def set_value_limit(self, upper: int, lower: int) -> None:
-        self.write(COMMAND_MAP["set_value_limit"].format(upper=upper, lower=lower))
+        upper_s = str(upper).rjust(4)
+        lower_s = str(lower).rjust(4)
+
+        cmd = COMMAND_MAP["set_value_limit"].format(
+            upper=upper_s,
+            lower=lower_s
+        )
+        self.write(cmd)
 
     def set_emissivity(self, value: float) -> None:
         if not 0.80 <= value <= 1.00:
-            raise ValueError("Emissivity must be 0.80 – 1.00")
-        self.write(COMMAND_MAP["set_emissivity"].format(value=value))
+            raise ValueError("Emissivity must be 0.80 - 1.00")
+        cmd = COMMAND_MAP["set_emissivity"].format(value=value)
+        self.write(cmd)
 
     def cancel_monitor_mode(self) -> None:
         self.write(COMMAND_MAP["cancel_monitor_mode"])

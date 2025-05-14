@@ -28,6 +28,7 @@ from matplotlib.figure import Figure
 from matplotlib.dates import DateFormatter
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from datetime import datetime
+import re
 
 # ---------------------------------------------------------------------
 # Thread‑safe logger helper
@@ -610,6 +611,33 @@ class App(tk.Tk):
         self.log_data.post("[DATA] Capture stopped.")
    
 
+
+    def _parse_cam_value(self, raw: str) -> float:
+        """
+        Strip the 3-letter tag and return only the numeric part as a float.
+        E.g. 'LVC 20.9'   →  20.9
+            'LOC1005'    →  1005.0
+        """
+        raw = raw.strip()
+        # if it starts with three letters, just drop them:
+        if len(raw) > 3 and raw[:3].isalpha():
+            num_str = raw[3:].strip()
+        else:
+            # fallback: find the first number (int or decimal) anywhere
+            m = re.search(r'[-+]?\d*\.?\d+|[-+]?\d+', raw)
+            if not m:
+                raise ValueError(f"No numeric data found in reply: {raw!r}")
+            num_str = m.group()
+
+        try:
+            return float(num_str)
+        except ValueError as e:
+            raise ValueError(f"Could not convert {num_str!r} to float") from e
+    
+
+    
+
+
     # ------------------------------------------------------------------
 
     #def _acquire_loop(self, dt: float):
@@ -620,11 +648,13 @@ class App(tk.Tk):
             now = datetime.now()
             ts_str = now.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
-            cam_val = self._cam_run_driver(
+            raw = self._cam_run_driver(
                 method_name=self._meas_method,
                 label=self._meas_label,
                 block=True
             )
+            cam_val = self._parse_cam_value(raw)
+
             blk_tmp = self._fur_run_driver(
                 method_name="get_block_temp",
                 label="BlockTemp",
@@ -781,11 +811,6 @@ class App(tk.Tk):
         self.ax_analysis.xaxis.set_major_formatter(DateFormatter('%H:%M:%S'))
         self.fig_analysis.autofmt_xdate()
         self.canvas_analysis.draw()
-
-
-
-
-
     
 
     # -----------------------------------------------------------------
