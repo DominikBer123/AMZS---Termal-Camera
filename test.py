@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""combined_ui.py – Simple three‑tab GUI for connecting & controlling
-both the Fluke 418x IR furnace ("Furnace") and the camera.
+"""combined_ui.py –Simple three‑tab GUI for connecting & controlling
+both the Fluke418x IR furnace ("Furnace") and the camera.
 
 Tabs
 ====
@@ -23,6 +23,10 @@ import time
 import pathlib
 from CameraComunication1 import CameraCommunication
 from Calibrator4181 import Calibrator4181
+import pandas as pd
+from matplotlib.figure import Figure
+from matplotlib.dates import DateFormatter
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 # ---------------------------------------------------------------------
 # Thread‑safe logger helper
@@ -98,7 +102,8 @@ class App(tk.Tk):
         self._build_tab_connect()
         self._build_tab_camera()
         self._build_tab_furnace()
-        self._build_tab_data()
+        self._build_tab_data_colection()
+        self._build_tab_data_analysis()
         
 
         # Disable control pages until devices connect
@@ -112,7 +117,7 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # =================================================================
-    # TAB 1 – CONNECT
+    # TAB 1 –CONNECT
     # =================================================================
     def _build_tab_connect(self):
         page = ttk.Frame(self.nb)
@@ -133,7 +138,7 @@ class App(tk.Tk):
         self.cnv_cam_conn.grid(row=0, column=3)
 
         # Furnace connection ----------------------------------------------
-        fur_frame = ttk.LabelFrame(page, text="Furnace (Fluke 418x)", padding=10)
+        fur_frame = ttk.LabelFrame(page, text="Furnace(Fluke418x)", padding=10)
         fur_frame.pack(fill="x", padx=6, pady=(4,10))
 
         ttk.Label(fur_frame, text="Serial port:").grid(row=0, column=0, sticky="w")
@@ -202,7 +207,7 @@ class App(tk.Tk):
         canvas.itemconfig(item, fill="#34c759" if on else "#ff3b30")
 
     # =================================================================
-    # TAB 2 – CAMERA control
+    # TAB 2 –CAMERA control
     # =================================================================
     def _build_tab_camera(self):
         page = ttk.Frame(self.nb)
@@ -353,7 +358,7 @@ class App(tk.Tk):
 
 
     # =================================================================
-    # TAB 3 – FURNACE control
+    # TAB 3 –FURNACE control
     # =================================================================
     def _build_tab_furnace(self):
         page = ttk.Frame(self.nb)
@@ -473,18 +478,18 @@ class App(tk.Tk):
     # TAB 4 – DATA COLLECTION  (inputs on row‑1, buttons on row‑2)
     # ------------------------------------------------------------------
 
-    def _build_tab_data(self):
+    def _build_tab_data_colection(self):
         """
         Adds a *Data* tab with:
-        • Row 1 – file‑path, sample‑time, camera‑value dropdown
-        • Row 2 – Start / Stop buttons and recording LED
+        • Row1– file‑path, sample‑time, camera‑value dropdown
+        • Row2– Start / Stop buttons and recording LED
         • A scrolling log underneath
         """
         
         page = ttk.Frame(self.nb)
-        self.nb.add(page, text="Data")
+        self.nb.add(page, text="Data Collection")
 
-        # ---------- Row 1 : file path, sample time, camera value ----------
+        # ---------- Row1: file path, sample time, camera value ----------
         row1 = ttk.Frame(page, padding=(10, 6))
         row1.pack(fill="x")
 
@@ -504,7 +509,7 @@ class App(tk.Tk):
         self.cmb_meas.current(0)  # default = "Average"
         self.cmb_meas.pack(side="left")
 
-        # ---------- Row 2 : buttons + LED ---------------------------------
+        # ---------- Row2: buttons + LED ---------------------------------
         row2 = ttk.Frame(page, padding=(10, 0))
         row2.pack(fill="x")
 
@@ -580,6 +585,7 @@ class App(tk.Tk):
         self._data_csv.close()
         self._set_led(self.cnv_rec, self.led_rec, False)
         self.log_data.post("[DATA] Capture stopped.")
+   
 
     # ------------------------------------------------------------------
 
@@ -612,11 +618,143 @@ class App(tk.Tk):
             time.sleep(0.5)
             self._fur_cmd_heater(True)
             time.sleep(0.5)
+    # ------------------------------------------------------------------
+    # Tab 5 DATA COLLECTION
+    # ------------------------------------------------------------------
+    def _build_tab_data_analysis(self):
+        """
+        Adds a *Data Analysis* tab with:
+        • Row1– CSV path entry + Load button
+        • Row2– Statistic buttons (Mean, StdDev, Min/Max, Median, Correlation)
+        • Row3– Scrolled text displaying results
+        • Row4– Embedded matplotlib canvas with time-series plot
+        """
+        page = ttk.Frame(self.nb)
+        self.nb.add(page, text="Data Analysis")
 
+        # ---------- Row1: CSV path + Load ------------------------
+        row1 = ttk.Frame(page, padding=(10,6))
+        row1.pack(fill="x")
 
+        ttk.Label(row1, text="CSV path:").pack(side="left")
+        self.ent_analysis_csv = ttk.Entry(row1, width=40)
+        self.ent_analysis_csv.insert(0, "./DATA_COLLECTED.csv")  # default path
+        self.ent_analysis_csv.pack(side="left", padx=(2,8))
+        ttk.Button(row1, text="Load", command=self._load_analysis_data).pack(side="left")
 
+        # ---------- Row2: Statistic Buttons -------------------------
+        row2 = ttk.Frame(page, padding=(10,6))
+        row2.pack(fill="x")
 
+        stats = [("Mean", "mean"), ("Std Dev", "std"),
+                 ("Min/Max", "minmax"), ("Median", "median"),
+                 ("Corr Matrix", "corr")]
+        for label, key in stats:
+            ttk.Button(
+                row2,
+                text=label,
+                width=12,
+                command=lambda k=key: self._compute_analysis_stat(k)
+            ).pack(side="left", padx=4)
 
+        # ---------- Row3: Results display ---------------------------
+        self.txt_analysis = scrolledtext.ScrolledText(
+            page, state="disabled", height=6, font=("Consolas",10)
+        )
+        self.txt_analysis.pack(fill="both", expand=False, padx=6, pady=6)
+
+        # ---------- Row4: Plot area ----------------------------------
+        frame_plot = ttk.Frame(page, padding=(10,6))
+        frame_plot.pack(fill="both", expand=True)
+
+        self.fig_analysis = Figure(figsize=(6,4), dpi=100)
+        self.ax_analysis = self.fig_analysis.add_subplot(111)
+        self.canvas_analysis = FigureCanvasTkAgg(self.fig_analysis, master=frame_plot)
+        self.canvas_analysis.draw()
+        self.canvas_analysis.get_tk_widget().pack(fill="both", expand=True)
+
+        # Internal storage for DataFrame
+        self._analysis_df = None
+        self._meas_label = None  # will be set on load
+
+    def _load_analysis_data(self):
+        """Simple CSV read: logs status with timestamp, reads headers for labels, builds DataFrame and plots"""
+        def log(msg):
+            ts = time.time()
+            print(f"[DATA] {time.strftime('%H:%M:%S', time.localtime(ts))} {msg}")
+
+        path = self.ent_analysis_csv.get().strip()
+        if not path:
+            log("Please enter a CSV file path.")
+            return
+        try:
+            with open(path, 'r', newline='') as f:
+                reader = csv.reader(f)
+                headers = next(reader)
+                # expect: timestamp, measurement, BlockTemp, FurnaceTemp
+                self._meas_label = headers[1]
+                rows = list(reader)
+        except Exception as e:
+            log(f"Error reading file: {e}")
+            return
+        if not rows:
+            log("CSV file is empty.")
+            return
+        log("Everything is connected!")
+        log("File read successfully!")
+        # build DataFrame
+        df = pd.DataFrame(rows, columns=headers)
+        # convert types
+        try:
+            df['timestamp'] = pd.to_datetime(df['timestamp'])
+            for col in [self._meas_label, 'BlockTemp', 'FurnaceTemp']:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+        except Exception as e:
+            log(f"Conversion error: {e}")
+            return
+        self._analysis_df = df
+        self._plot_analysis_data()
+
+    def _compute_analysis_stat(self, stat_key: str):
+        """Computes statistics on loaded data and displays in text box"""
+        if self._analysis_df is None:
+            print("No data loaded. Please load a CSV first.")
+            return
+        df = self._analysis_df
+        cols = [self._meas_label, 'BlockTemp', 'FurnaceTemp']
+        out = []
+
+        if stat_key == 'minmax':
+            for c in cols:
+                out.append(f"{c}: min={df[c].min():.3f}, max={df[c].max():.3f}")
+        elif stat_key == 'corr':
+            corr = df[cols].corr()
+            out.append("Correlation matrix:")
+            out.extend(corr.to_string().splitlines())
+        else:
+            func = getattr(df[cols], stat_key)
+            res = func()
+            for c in cols:
+                out.append(f"{c}: {res[c]:.3f}")
+
+        self.txt_analysis.config(state='normal')
+        self.txt_analysis.delete('1.0', tk.END)
+        self.txt_analysis.insert(tk.END, "\n".join(out))
+        self.txt_analysis.config(state='disabled')
+
+    def _plot_analysis_data(self):
+        """Plots time-series data on the matplotlib canvas"""
+        df = self._analysis_df
+        self.ax_analysis.clear()
+        self.ax_analysis.plot(df['timestamp'], df[self._meas_label], label=self._meas_label)
+        self.ax_analysis.plot(df['timestamp'], df['BlockTemp'], label='BlockTemp')
+        self.ax_analysis.plot(df['timestamp'], df['FurnaceTemp'], label='FurnaceTemp')
+        self.ax_analysis.set_xlabel('Time')
+        self.ax_analysis.set_ylabel('Value')
+        self.ax_analysis.legend(loc='best')
+        self.ax_analysis.xaxis.set_major_formatter(DateFormatter('%H:%M:%S'))
+        self.fig_analysis.autofmt_xdate()
+        self.canvas_analysis.draw()
 
 
 
