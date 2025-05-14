@@ -562,8 +562,18 @@ class App(tk.Tk):
     # ------------------------------------------------------------------
 
     def _data_start_capture(self):
+        """Begin CSV capture only if both camera and furnace are connected."""
+        # ── Prevent double-start ────────────────────────────────────────
         if self._data_thread and self._data_thread.is_alive():
             messagebox.showinfo("Capture", "Already running.")
+            return
+
+        # ── Check device connections before opening file ──────────────
+        if not getattr(self, 'cam', None):
+            messagebox.showwarning("Not connected", "Connect camera first.")
+            return
+        if not getattr(self, 'fur', None):
+            messagebox.showwarning("Not connected", "Connect furnace first.")
             return
 
         # ── Read & validate parameters ──────────────────────────────────
@@ -576,18 +586,17 @@ class App(tk.Tk):
             messagebox.showwarning("Sample time", "Enter a positive number.")
             return
 
-        # camera measurement selection
+        # ── Camera measurement selection ───────────────────────────────
         sel = self.cmb_meas.get() or "Normal"
         self._meas_method, self._meas_label = self.MEAS_MAP.get(sel, self.MEAS_MAP["Normal"])
 
-        # ── Open file ───────────────────────────────────────────────────
+        # ── Prepare CSV file ───────────────────────────────────────────
         csv_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self._data_csv = open(csv_path, "w", newline="")
         except OSError as e:
             messagebox.showerror("File error", f"Cannot open file:\n{e}")
             return
-
         self._csv_writer = csv.writer(self._data_csv)
         self._csv_writer.writerow(["timestamp", self._meas_label, "BlockTemp", "FurnaceTemp"])
 
@@ -596,7 +605,7 @@ class App(tk.Tk):
         self._data_thread = threading.Thread(target=self._acquire_loop, args=(dt,), daemon=True)
         self._data_thread.start()
 
-        # UI feedback
+        # ── UI feedback ────────────────────────────────────────────────
         self._set_led(self.cnv_rec, self.led_rec, True)
         self.log_data.post(f"[DATA] Capture started → {csv_path}  (dt={dt}s, {sel})")
 
