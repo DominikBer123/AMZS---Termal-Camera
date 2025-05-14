@@ -456,18 +456,41 @@ class App(tk.Tk):
             messagebox.showwarning("Emissivity","Enter numeric emissivity 0.90‑1.00"); return
         self._fur_run_driver("set_emissivity",f"SetEmissivity {em}", value=em)
 
-    def _fur_run_driver(self, method_name, label, *, value=None, gui_callback=None):
+    def _fur_run_driver(
+            self,
+            method_name: str,
+            label: str,
+            *,
+            value=None,
+            gui_callback=None,
+            result_callback=None,
+            block: bool = False
+        ):
+        """Call a furnace method like camera: sync or async with logging."""
         if not self.fur:
-            messagebox.showinfo("Not connected","Connect furnace first."); return
+            messagebox.showinfo("Not connected", "Connect furnace first.")
+            return None
+
         def task():
             try:
-                res=getattr(self.fur, method_name)(value) if value is not None else getattr(self.fur, method_name)()
-                if gui_callback: self.after(0, gui_callback)
-                self.log_fur.post(f"[FUR] {label} → {res if res is not None else 'OK'}")
-                return res
+                fn = getattr(self.fur, method_name)
+                res = fn(value) if value is not None else fn()
+                log_msg = f"[FUR] {label} → {res if res is not None else 'OK'}"
             except Exception as e:
-                self.log_fur.post(f"[ERROR] {label}: {e}")
-        threading.Thread(target=task, daemon=True).start()
+                res, log_msg = e, f"[ERROR] {label}: {e}"
+
+            self.after(0, lambda m=log_msg: self.log_fur.post(m))
+            if gui_callback:
+                self.after(0, gui_callback)
+            if result_callback:
+                self.after(0, lambda r=res: result_callback(r))
+            return res
+
+        if block:
+            return task()
+        else:
+            threading.Thread(target=task, daemon=True).start()
+            return None
 
     # ------------------------------------------------------------------
     #  Global mapping ‒ camera measurement → (driver method, CSV column)
@@ -592,27 +615,30 @@ class App(tk.Tk):
     #def _acquire_loop(self, dt: float):
     def _acquire_loop(self, dt: float):
         """Worker thread — polls devices and appends to CSV with full timestamp + ms."""
+        from datetime import datetime
         while not self._data_stop_flag.is_set():
             now = datetime.now()
-            # e.g. '2025-05-14 11:02:03.123'
             ts_str = now.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
-            # grab measurement, block temp, furnace temp
             cam_val = self._cam_run_driver(
                 method_name=self._meas_method,
                 label=self._meas_label,
                 block=True
             )
-            blk_tmp = self._fur_run_driver("get_block_temp", "BlockTemp")
-            fur_tmp = self._fur_run_driver("get_furnace_temp", "FurnaceTemp")
+            blk_tmp = self._fur_run_driver(
+                method_name="get_block_temp",
+                label="BlockTemp",
+                block=True
+            )
+            fur_tmp = self._fur_run_driver(
+                method_name="get_furnace_temp",
+                label="FurnaceTemp",
+                block=True
+            )
 
-            # write the timestamp with milliseconds
             self._csv_writer.writerow([ts_str, cam_val, blk_tmp, fur_tmp])
-
-            # log with the exact same timestamp
             self.log_data.post(
-                f"[DATA] {ts_str} "
-                f"{self._meas_label}={cam_val}  BlockTemp={blk_tmp}  FurnaceTemp={fur_tmp}"
+                f"[DATA] {ts_str} {self._meas_label}={cam_val}  BlockTemp={blk_tmp}  FurnaceTemp={fur_tmp}"
             )
 
             time.sleep(dt)
