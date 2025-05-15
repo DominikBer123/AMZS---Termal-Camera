@@ -740,9 +740,11 @@ class App(tk.Tk):
         ttk.Label(row2, text="Index from:").pack(side="left")
         self.ent_idx_start = ttk.Entry(row2, width=5)
         self.ent_idx_start.pack(side="left", padx=(2,8))
+        self.ent_idx_start.insert(0,"0")
         ttk.Label(row2, text="to:").pack(side="left")
         self.ent_idx_end = ttk.Entry(row2, width=5)
         self.ent_idx_end.pack(side="left", padx=(2,8))
+        self.ent_idx_end.insert(0,"0")
         ttk.Button(row2, text="Apply", width=8, command=self._apply_analysis_range).pack(side="left", padx=4)
         ttk.Button(row2, text="Clear", width=8, command=self._clear_analysis_selection).pack(side="left", padx=4)
         self.show_mean_var = tk.BooleanVar(value=False)
@@ -856,6 +858,15 @@ class App(tk.Tk):
         self._current_df = self._analysis_df.copy()
         self.lbl_count.config(text=f"Number of selcted\n elements: {len(self._current_df) if self._current_df is not None else 0}")
         self.txt_analysis.config(state='normal')
+        self.ent_idx_start.insert(0,"0")
+        if self._analysis_df is not None:
+            self.ent_idx_start.delete(0, tk.END)
+            self.ent_idx_start.insert(0,"0")
+            self.ent_idx_end.delete(0, tk.END)
+            self.ent_idx_end.insert(0,str(len(self._analysis_df)))
+        
+
+        
         self.txt_analysis.delete('1.0', tk.END)
         self.txt_analysis.config(state='disabled')
         self._update_plot()
