@@ -29,6 +29,7 @@ from matplotlib.dates import DateFormatter
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from datetime import datetime
 import re
+from matplotlib.dates import DateFormatter
 
 # ---------------------------------------------------------------------
 # Thread‑safe logger helper
@@ -71,7 +72,7 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Camera & Furnace Control")
-        self.geometry("820x600")
+        self.geometry("820x700")
 
         # --- Modern ttk style like original files --------------------
         style = ttk.Style(self)
@@ -524,7 +525,7 @@ class App(tk.Tk):
 
         ttk.Label(row1, text="Sample time [s]:").pack(side="left")
         self.ent_dt = ttk.Entry(row1, width=6)
-        self.ent_dt.insert(0, "1.0")
+        self.ent_dt.insert(0, "0.1")
         self.ent_dt.pack(side="left", padx=(2, 12))
 
         ttk.Label(row1, text="Camera value:").pack(side="left")
@@ -635,8 +636,10 @@ class App(tk.Tk):
             # fallback: find the first number (int or decimal) anywhere
             m = re.search(r'[-+]?\d*\.?\d+|[-+]?\d+', raw)
             if not m:
-                raise ValueError(f"No numeric data found in reply: {raw!r}")
-            num_str = m.group()
+                print(f"No numeric data found in reply: {raw!r}")
+                num_str = 0
+            else:
+                num_str = m.group()
 
         try:
             return float(num_str)
@@ -645,10 +648,7 @@ class App(tk.Tk):
     
 
     
-
-
-    # ------------------------------------------------------------------
-
+    # ----------------------------------------------------------------
     #def _acquire_loop(self, dt: float):
     def _acquire_loop(self, dt: float):
         """Worker thread — polls devices and appends to CSV with full timestamp + ms."""
@@ -665,12 +665,12 @@ class App(tk.Tk):
             cam_val = self._parse_cam_value(raw)
 
             blk_tmp = self._fur_run_driver(
-                method_name="get_block_temp",
+                method_name="read_block_temp",
                 label="BlockTemp",
                 block=True
             )
             fur_tmp = self._fur_run_driver(
-                method_name="get_furnace_temp",
+                method_name="read_temperature",
                 label="FurnaceTemp",
                 block=True
             )
@@ -679,9 +679,10 @@ class App(tk.Tk):
             self.log_data.post(
                 f"[DATA] {ts_str} {self._meas_label}={cam_val}  BlockTemp={blk_tmp}  FurnaceTemp={fur_tmp}"
             )
+            
 
             time.sleep(dt)
-
+        print("Function has stopped")
 
     # ------------------------------------------------------------------
     # Tab 5 DATA COLLECTION
@@ -807,19 +808,41 @@ class App(tk.Tk):
         self.txt_analysis.insert(tk.END, "\n".join(out))
         self.txt_analysis.config(state='disabled')
 
+
+
     def _plot_analysis_data(self):
         """Plots time-series data on the matplotlib canvas"""
         df = self._analysis_df
+
         self.ax_analysis.clear()
         self.ax_analysis.plot(df['timestamp'], df[self._meas_label], label=self._meas_label)
-        self.ax_analysis.plot(df['timestamp'], df['BlockTemp'], label='BlockTemp')
-        self.ax_analysis.plot(df['timestamp'], df['FurnaceTemp'], label='FurnaceTemp')
-        self.ax_analysis.set_xlabel('Time')
-        self.ax_analysis.set_ylabel('Value')
+        self.ax_analysis.plot(df['timestamp'], df['BlockTemp'],       label='BlockTemp')
+        self.ax_analysis.plot(df['timestamp'], df['FurnaceTemp'],    label='FurnaceTemp')
+
+        # — Set labels to fontsize 12 and bold —
+        self.ax_analysis.set_xlabel(
+            'Time [H:M:S]',
+            fontsize=12,
+            fontweight='bold'
+        )
+        self.ax_analysis.set_ylabel(
+            'Temperature [°C]',
+            fontsize=12,
+            fontweight='bold'
+        )
+
+        # — Add title —
+        self.ax_analysis.set_title(
+            'Mesuered data',
+            fontsize=12,
+            fontweight='bold'
+        )
+
         self.ax_analysis.legend(loc='best')
         self.ax_analysis.xaxis.set_major_formatter(DateFormatter('%H:%M:%S'))
         self.fig_analysis.autofmt_xdate()
         self.canvas_analysis.draw()
+
     
 
     # -----------------------------------------------------------------
