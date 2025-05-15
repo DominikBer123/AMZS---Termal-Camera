@@ -79,7 +79,7 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Camera & Furnace Control")
-        self.geometry("820x700")
+        self.geometry("820x750")
 
         # --- Modern ttk style like original files --------------------
         style = ttk.Style(self)
@@ -734,22 +734,41 @@ class App(tk.Tk):
         self.lbl_count_num = ttk.Label(row1, text="Number of all elements in dataset: 0")
         self.lbl_count_num.pack(side="right")
 
-        # ---------- Row2: Index range + controls ---------------- + controls ----------------
+        # ---------- Row2: Index range + controls ------------------------
         row2 = ttk.Frame(page, padding=(10,6))
         row2.pack(fill="x")
+
+        # --- index selectors + apply/clear as before ---
         ttk.Label(row2, text="Index from:").pack(side="left")
         self.ent_idx_start = ttk.Entry(row2, width=5)
+        self.ent_idx_start.insert(0, "0")
         self.ent_idx_start.pack(side="left", padx=(2,8))
-        self.ent_idx_start.insert(0,"0")
         ttk.Label(row2, text="to:").pack(side="left")
         self.ent_idx_end = ttk.Entry(row2, width=5)
+        self.ent_idx_end.insert(0, "0")
         self.ent_idx_end.pack(side="left", padx=(2,8))
-        self.ent_idx_end.insert(0,"0")
         ttk.Button(row2, text="Apply", width=8, command=self._apply_analysis_range).pack(side="left", padx=4)
         ttk.Button(row2, text="Clear", width=8, command=self._clear_analysis_selection).pack(side="left", padx=4)
+
+        # --- new sub‐frame for the three toggles ---
+        toggles = ttk.Frame(row2)
+        toggles.pack(side="left", padx=(20,0))
+
         self.show_mean_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row2, text="Show Mean", variable=self.show_mean_var,
-                        command=self._update_plot).pack(side="left", padx=(12,0))
+        ttk.Checkbutton(toggles, text="Show Mean",
+                        variable=self.show_mean_var,
+                        command=self._update_plot).pack(side="left")
+
+        self.show_min_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(toggles, text="Show Min",
+                        variable=self.show_min_var,
+                        command=self._update_plot).pack(side="left", padx=(8,0))
+
+        self.show_max_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(toggles, text="Show Max",
+                        variable=self.show_max_var,
+                        command=self._update_plot).pack(side="left", padx=(8,0))
+
 
         # ---------- Row3: Statistic Buttons -------------------------
         row3 = ttk.Frame(page, padding=(10,6))
@@ -765,7 +784,7 @@ class App(tk.Tk):
         # ---------- Row4: Results + Count ---------------------------
         row4 = ttk.Frame(page, padding=(10,6))
         row4.pack(fill="both", expand=False)
-        self.lbl_count = ttk.Label(row4, text="Number of selcted\n elements: 0")
+        self.lbl_count = ttk.Label(row4, text="Number of selected\n elements: 0")
         self.lbl_count.pack(side="left", padx=(0,12))
         self.txt_analysis = scrolledtext.ScrolledText(
             row4, state="disabled", height=6, font=("Consolas",10)
@@ -814,6 +833,26 @@ class App(tk.Tk):
         self.txt_analysis.insert(tk.END, "\n".join(out))
         self.txt_analysis.config(state='disabled')
 
+    def _clear_analysis_selection(self):
+        """Reset index entries, use full DataFrame, clear stats/text and replot."""
+        self.ent_idx_start.delete(0, tk.END)
+        self.ent_idx_end.delete(0, tk.END)
+        self._current_df = self._analysis_df.copy()
+        self.lbl_count.config(text=f"Number of selected\n elements: {len(self._analysis_df) if self._analysis_df is not None else 0}")
+        self.txt_analysis.config(state='normal')
+        self.ent_idx_start.insert(0,"0")
+        if self._analysis_df is not None:
+            self.ent_idx_start.delete(0, tk.END)
+            self.ent_idx_start.insert(0,"0")
+            self.ent_idx_end.delete(0, tk.END)
+            self.ent_idx_end.insert(0,str(len(self._analysis_df)))
+        
+
+        
+        self.txt_analysis.delete('1.0', tk.END)
+        self.txt_analysis.config(state='disabled')
+        self._update_plot()
+
     def _load_analysis_data(self):
         """Load CSV, build DataFrame, update count, clear selection and plot full."""
         path = self.ent_analysis_csv.get().strip()
@@ -848,47 +887,86 @@ class App(tk.Tk):
         except ValueError:
             return
         self._current_df = self._analysis_df.iloc[start:end]
-        self.lbl_count.config(text=f"Number of selcted\n elements: {len(self._analysis_df)}")
-        self._update_plot()
-
-    def _clear_analysis_selection(self):
-        """Reset index entries, use full DataFrame, clear stats/text and replot."""
-        self.ent_idx_start.delete(0, tk.END)
-        self.ent_idx_end.delete(0, tk.END)
-        self._current_df = self._analysis_df.copy()
-        self.lbl_count.config(text=f"Number of selcted\n elements: {len(self._current_df) if self._current_df is not None else 0}")
-        self.txt_analysis.config(state='normal')
-        self.ent_idx_start.insert(0,"0")
-        if self._analysis_df is not None:
-            self.ent_idx_start.delete(0, tk.END)
-            self.ent_idx_start.insert(0,"0")
-            self.ent_idx_end.delete(0, tk.END)
-            self.ent_idx_end.insert(0,str(len(self._analysis_df)))
-        
-
-        
-        self.txt_analysis.delete('1.0', tk.END)
-        self.txt_analysis.config(state='disabled')
+        self.lbl_count.config(text=f"Number of selected\n elements: {len(self._current_df)}")
         self._update_plot()
 
     def _update_plot(self):
-        """Redraw plot based on current_df and optional mean line."""
+        """Redraw plot with optional mean line and min/max markers, add title,
+           and pin the legend at the top right."""
         if self._current_df is None:
             return
+
         df = self._current_df
         self.ax_analysis.clear()
+
+        # Plot the three series
         self.ax_analysis.plot(df['timestamp'], df[self._meas_label], label=self._meas_label)
-        self.ax_analysis.plot(df['timestamp'], df['BlockTemp'], label='BlockTemp')
-        self.ax_analysis.plot(df['timestamp'], df['FurnaceTemp'], label='FurnaceTemp')
+        self.ax_analysis.plot(df['timestamp'], df['BlockTemp'],           label='BlockTemp')
+        self.ax_analysis.plot(df['timestamp'], df['FurnaceTemp'],        label='FurnaceTemp')
+
+        # Show mean as a dashed line
         if self.show_mean_var.get():
             m = df[self._meas_label].mean()
             self.ax_analysis.axhline(m, linestyle='--', label='Mean')
-        self.ax_analysis.set_xlabel('Time [H:M:S]', fontsize=12, fontweight='bold')
-        self.ax_analysis.set_ylabel('Value', fontsize=12, fontweight='bold')
-        self.ax_analysis.legend(loc='best')
+
+        # Show min marker as a red X
+        if self.show_min_var.get():
+            idx_min = df[self._meas_label].idxmin()
+            t_min  = df.at[idx_min, 'timestamp']
+            y_min  = df.at[idx_min, self._meas_label]
+            self.ax_analysis.plot(
+                t_min, y_min,
+                marker='x', linestyle='',
+                markersize=10, markeredgewidth=2,
+                color='red', label='Minimum value'
+            )
+
+        # Show max marker as a red O
+        if self.show_max_var.get():
+            idx_max = df[self._meas_label].idxmax()
+            t_max  = df.at[idx_max, 'timestamp']
+            y_max  = df.at[idx_max, self._meas_label]
+            self.ax_analysis.plot(
+                t_max, y_max,
+                marker='o', linestyle='',
+                markersize=8, markeredgewidth=2,
+                color='red', label='Maximum value'
+            )
+
+        # Title
+        self.ax_analysis.set_title("Displayed data",
+                                   fontsize=14,
+                                   fontweight='bold',
+                                   pad=15)   # pad moves title away from top edge
+
+        # Axis labels
+        self.ax_analysis.set_xlabel('Time [H:M:S]',
+                                    fontsize=12,
+                                    fontweight='bold',
+                                    labelpad=10)  # labelpad moves xlabel down
+        self.ax_analysis.set_ylabel('Value',
+                                    fontsize=12,
+                                    fontweight='bold',
+                                    labelpad=10)  # y-label pad
+
+        # Format X-axis timestamps
         self.ax_analysis.xaxis.set_major_formatter(DateFormatter('%H:%M:%S'))
         self.fig_analysis.autofmt_xdate()
+
+        # Make room on right for legend and room at top for title
+        self.fig_analysis.subplots_adjust(right=0.75, top=0.85)
+
+        # Legend outside, top-right aligned with top of plot
+        self.ax_analysis.legend(
+            loc='upper left',
+            bbox_to_anchor=(1.02, 1.0),
+            borderaxespad=0
+        )
+
+        # Redraw canvas
         self.canvas_analysis.draw()
+
+
 
 
     
