@@ -531,7 +531,7 @@ class App(tk.Tk):
         ttk.Label(row1, text="Camera value:").pack(side="left")
         self.cmb_meas = ttk.Combobox(
             row1, values=list(self.MEAS_MAP.keys()), state="readonly", width=10)
-        self.cmb_meas.current(0)  # default = "Average"
+        self.cmb_meas.current(4)  # default = "Average"
         self.cmb_meas.pack(side="left")
 
         # ---------- Row2: buttons + LED ---------------------------------
@@ -561,67 +561,6 @@ class App(tk.Tk):
     # ------------------------------------------------------------------
     # DATA‑COLLECTION helpers
     # ------------------------------------------------------------------
-
-    def _data_start_capture(self):
-        """Begin CSV capture only if both camera and furnace are connected."""
-        # ── Prevent double-start ────────────────────────────────────────
-        if self._data_thread and self._data_thread.is_alive():
-            messagebox.showinfo("Capture", "Already running.")
-            return
-
-        # ── Check device connections before opening file ──────────────
-        if not getattr(self, 'cam', None):
-            messagebox.showwarning("Not connected", "Connect camera first.")
-            return
-        if not getattr(self, 'fur', None):
-            messagebox.showwarning("Not connected", "Connect furnace first.")
-            return
-
-        # ── Read & validate parameters ──────────────────────────────────
-        csv_path = pathlib.Path(self.ent_csv.get().strip() or "./DATA_COLLECTED.csv")
-        try:
-            dt = float(self.ent_dt.get().strip())
-            if dt <= 0:
-                raise ValueError
-        except ValueError:
-            messagebox.showwarning("Sample time", "Enter a positive number.")
-            return
-
-        # ── Camera measurement selection ───────────────────────────────
-        sel = self.cmb_meas.get() or "Normal"
-        self._meas_method, self._meas_label = self.MEAS_MAP.get(sel, self.MEAS_MAP["Normal"])
-
-        # ── Prepare CSV file ───────────────────────────────────────────
-        csv_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            self._data_csv = open(csv_path, "w", newline="")
-        except OSError as e:
-            messagebox.showerror("File error", f"Cannot open file:\n{e}")
-            return
-        self._csv_writer = csv.writer(self._data_csv)
-        self._csv_writer.writerow(["timestamp", self._meas_label, "BlockTemp", "FurnaceTemp"])
-
-        # ── Start worker thread ─────────────────────────────────────────
-        self._data_stop_flag.clear()
-        self._data_thread = threading.Thread(target=self._acquire_loop, args=(dt,), daemon=True)
-        self._data_thread.start()
-
-        # ── UI feedback ────────────────────────────────────────────────
-        self._set_led(self.cnv_rec, self.led_rec, True)
-        self.log_data.post(f"[DATA] Capture started → {csv_path}  (dt={dt}s, {sel})")
-
-
-    def _data_stop_capture(self):
-        if not (self._data_thread and self._data_thread.is_alive()):
-            return
-        self._data_stop_flag.set()
-        self._data_thread.join()
-        self._data_csv.close()
-        self._set_led(self.cnv_rec, self.led_rec, False)
-        self.log_data.post("[DATA] Capture stopped.")
-   
-
-
     def _parse_cam_value(self, raw: str) -> float:
         """
         Strip the 3-letter tag and return only the numeric part as a float.
@@ -645,14 +584,81 @@ class App(tk.Tk):
             return float(num_str)
         except ValueError as e:
             raise ValueError(f"Could not convert {num_str!r} to float") from e
-    
+        
+    def _data_start_capture(self):
+        """Begin CSV capture only if devices are connected."""
+        if self._data_thread and self._data_thread.is_alive():
+            messagebox.showinfo("Capture", "Already running.")
+            return
+        if not getattr(self, 'cam', None):
+            messagebox.showwarning("Not connected", "Connect camera first.")
+            return
+        if not getattr(self, 'fur', None):
+            messagebox.showwarning("Not connected", "Connect furnace first.")
+            return
 
+        csv_path = pathlib.Path(self.ent_csv.get().strip() or "./DATA_COLLECTED.csv")
+        try:
+            dt = float(self.ent_dt.get().strip())
+            if dt <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning("Sample time", "Enter a positive number.")
+            return
+
+        sel = self.cmb_meas.get() or "Normal"
+        self._meas_method, self._meas_label = self.MEAS_MAP.get(sel, self.MEAS_MAP["Normal"])
+
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._data_csv = open(csv_path, "w", newline="")
+        except OSError as e:
+            messagebox.showerror("File error", f"Cannot open file:\n{e}")
+            return
+        self._csv_writer = csv.writer(self._data_csv)
+        self._csv_writer.writerow(["timestamp", self._meas_label, "BlockTemp", "FurnaceTemp"])
+
+        self._data_stop_flag.clear()
+        self._data_thread = threading.Thread(target=self._acquire_loop, args=(dt,), daemon=True)
+        self._data_thread.start()
+
+        self._set_led(self.cnv_rec, self.led_rec, True)
+        self.log_data.post(f"[DATA] Capture started → {csv_path}  (dt={dt}s, {sel})")
+
+
+
+    def _data_stop_capture(self):
+        """Stop capture: signal worker, wait briefly, then close file when done."""
+        if not (self._data_thread and self._data_thread.is_alive()):
+            return
+
+        # Signal the loop to exit
+        self._data_stop_flag.set()
+
+        # Immediate UI feedback
+        self._set_led(self.cnv_rec, self.led_rec, False)
+        self.log_data.post("[DATA] Stopping capture...")
+
+        # Give the thread a short time to finish
+        self._data_thread.join(timeout=1.5)
+
+        if self._data_thread.is_alive():
+            # Still alive: don't close file yet, warn user
+            #self.log_data.post("[DATA] Warning: capture thread didn’t exit promptly. File remains open.")
+            self.log_data.post("[DATA] Capture stopped. Thread force")
+            self._data_csv.close()
+        else:
+            try:
+                self._data_csv.close()
+            except Exception:
+                pass
+            self.log_data.post("[DATA] Capture stopped.")
+
+        # Worker thread cleanup will happen in its own loop exit code
     
-    # ----------------------------------------------------------------
-    #def _acquire_loop(self, dt: float):
     def _acquire_loop(self, dt: float):
         """Worker thread — polls devices and appends to CSV with full timestamp + ms."""
-
+        from datetime import datetime
         while not self._data_stop_flag.is_set():
             now = datetime.now()
             ts_str = now.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
@@ -679,10 +685,18 @@ class App(tk.Tk):
             self.log_data.post(
                 f"[DATA] {ts_str} {self._meas_label}={cam_val}  BlockTemp={blk_tmp}  FurnaceTemp={fur_tmp}"
             )
-            
 
             time.sleep(dt)
-        print("Function has stopped")
+
+        # cleanup after loop exits
+        try:
+            self._data_csv.close()
+        except Exception:
+            pass
+        # final UI log
+        self.after(0, lambda: self.log_data.post("[DATA] Capture stopped."))
+
+
 
     # ------------------------------------------------------------------
     # Tab 5 DATA COLLECTION
