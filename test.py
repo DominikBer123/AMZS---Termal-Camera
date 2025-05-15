@@ -79,7 +79,7 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Camera & Furnace Control")
-        self.geometry("820x750")
+        self.geometry("900x800")
 
         # --- Modern ttk style like original files --------------------
         style = ttk.Style(self)
@@ -114,6 +114,7 @@ class App(tk.Tk):
         self._build_tab_furnace()
         self._build_tab_data_colection()
         self._build_tab_data_analysis()
+        self._build_tab_lastn_data_analysis()
         
 
         # Disable control pages until devices connect
@@ -967,10 +968,6 @@ class App(tk.Tk):
         self.canvas_analysis.draw()
 
 
-
-
-    
-
     # -----------------------------------------------------------------
     # Misc helpers
     # -----------------------------------------------------------------
@@ -984,6 +981,236 @@ class App(tk.Tk):
         if self.cam: self.cam.close()
         if self.fur: self.fur.close()
         self.destroy()
+
+    # ------------------------------------------------------------------
+    # Tab 6: LAST-N DATA ANALYSIS
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Tab 6: LAST-N DATA ANALYSIS (with disabling of too-big buttons)
+    # ------------------------------------------------------------------
+
+    def _build_tab_lastn_data_analysis(self):
+        page = ttk.Frame(self.nb)
+        self.nb.add(page, text="Last-N Analysis")
+
+        # Row1: CSV path + Load + total row count
+        row1 = ttk.Frame(page, padding=(10,6)); row1.pack(fill="x")
+        ttk.Label(row1, text="CSV path:").pack(side="left")
+        self.ent_lastn_csv = ttk.Entry(row1, width=40)
+        self.ent_lastn_csv.insert(0, "./DATA_COLLECTED.csv")
+        self.ent_lastn_csv.pack(side="left", padx=(2,8))
+        ttk.Button(row1, text="Load", command=self._load_lastn_data).pack(side="left")
+        self.lbl_lastn_total = ttk.Label(row1, text="Total rows: 0")
+        self.lbl_lastn_total.pack(side="right")
+
+        # Row2: All Last-N buttons + Clear
+        row2 = ttk.Frame(page, padding=(10,6)); row2.pack(fill="x")
+
+        # keep handles here:
+        self.lastn_buttons = {}
+
+        for n in (5, 10, 20, 50):
+            btn = ttk.Button(
+                row2, text=f"Last {n}", width=8,
+                command=lambda n=n: self._apply_last_n(n)
+            )
+            btn.pack(side="left", padx=4)
+            self.lastn_buttons[n] = btn
+
+
+                # Row2: All Last-N buttons + Clear
+        row25 = ttk.Frame(page, padding=(10,6)); row25.pack(fill="x")
+
+        # keep handles here:
+        self.lastn_buttons = {}
+
+        for n in (100, 200, 500, 1000):
+            btn = ttk.Button(
+                row25, text=f"Last {n}", width=8,
+                command=lambda n=n: self._apply_last_n(n)
+            )
+            btn.pack(side="left", padx=4)
+            self.lastn_buttons[n] = btn
+
+
+        ttk.Button(
+            row25, text="Select all", width=8,
+            command=self._clear_lastn_selection
+        ).pack(side="left", padx=(20,0))
+
+        # Row3: Show Mean/Min/Max toggles
+        row3 = ttk.Frame(page, padding=(10,6)); row3.pack(fill="x")
+        self.show_mean_var_lastn = tk.BooleanVar(value=False)
+        self.show_min_var_lastn  = tk.BooleanVar(value=False)
+        self.show_max_var_lastn  = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row3, text="Show Mean",
+                        variable=self.show_mean_var_lastn,
+                        command=self._update_lastn_plot).pack(side="left")
+        ttk.Checkbutton(row3, text="Show Min",
+                        variable=self.show_min_var_lastn,
+                        command=self._update_lastn_plot).pack(side="left", padx=(8,0))
+        ttk.Checkbutton(row3, text="Show Max",
+                        variable=self.show_max_var_lastn,
+                        command=self._update_lastn_plot).pack(side="left", padx=(8,0))
+
+        # Row4: Statistic Buttons (same as Tab 5)
+        row4 = ttk.Frame(page, padding=(10,6)); row4.pack(fill="x")
+        stats = [("Mean","mean"),("Std Dev","std"),
+                 ("Min/Max","minmax"),("Median","median"),
+                 ("Corr Matrix","corr")]
+        for label,key in stats:
+            ttk.Button(
+                row4, text=label, width=12,
+                command=lambda k=key: self._compute_lastn_stat(k)
+            ).pack(side="left", padx=4)
+
+        # Row5: Results display + selected count
+        row5 = ttk.Frame(page, padding=(10,6)); row5.pack(fill="both", expand=False)
+        self.lbl_lastn_selected = ttk.Label(row5, text="Selected rows: 0")
+        self.lbl_lastn_selected.pack(side="left", padx=(0,12))
+        self.txt_lastn = scrolledtext.ScrolledText(
+            row5, state="disabled", height=6, font=("Consolas",10)
+        )
+        self.txt_lastn.pack(fill="both", expand=True)
+
+        # Row6: Plot area (identical to Tab 5, but on its own figure)
+        frame_plot = ttk.Frame(page, padding=(10,6)); frame_plot.pack(fill="both", expand=True)
+        self.fig_lastn = Figure(figsize=(6,4), dpi=100)
+        self.ax_lastn  = self.fig_lastn.add_subplot(111)
+        self.canvas_lastn = FigureCanvasTkAgg(self.fig_lastn, master=frame_plot)
+        self.canvas_lastn.get_tk_widget().pack(fill="both", expand=True)
+
+        # internal storage
+        self._lastn_df = None
+
+
+    def _load_lastn_data(self):
+        """Load CSV via existing loader, then update total & button states."""
+        self.last_stat_key = None
+        self._load_analysis_data()   # fills self._analysis_df
+        if self._analysis_df is None:
+            return
+        total = len(self._analysis_df)
+        self.lbl_lastn_total.config(text=f"Total rows: {total}")
+        # enable/disable Last-N buttons
+        self._update_lastn_buttons()
+        # initialize selection = full
+        self._clear_lastn_selection()
+
+
+    def _update_lastn_buttons(self):
+        """Enable only those Last-N buttons where N <= total rows."""
+        if self._analysis_df is None:
+            return
+        total = len(self._analysis_df)
+        for n, btn in self.lastn_buttons.items():
+            if total >= n:
+                btn.config(state='normal')
+            else:
+                btn.config(state='disabled')
+
+
+    def _apply_last_n(self, n: int):
+        """Select the last n rows (n guaranteed <= total after disabling)."""
+        if self._analysis_df is None:
+            return
+        self._lastn_df = self._analysis_df.tail(n)
+        self.lbl_lastn_selected.config(text=f"Selected rows: {len(self._lastn_df)}")
+        self._update_lastn_plot()
+        if self.last_stat_key is not None:
+            self._update_lastn_plot()
+
+
+    def _clear_lastn_selection(self):
+        """Reset to full dataset, clear stats/text, and replot."""
+        if self._analysis_df is None:
+            return
+        self._lastn_df = self._analysis_df.copy()
+        self.lbl_lastn_selected.config(text=f"Selected rows: {len(self._lastn_df)}")
+        self.txt_lastn.config(state='normal')
+        self.txt_lastn.delete('1.0', tk.END)
+        self.txt_lastn.config(state='disabled')
+        
+
+
+
+    def _compute_lastn_stat(self, stat_key: str):
+        """Compute stats on last-N selection and display in its text box."""
+        self.last_stat_key = stat_key
+        print(self.last_stat_key)
+
+        if self._lastn_df is None:
+            return
+        df = self._lastn_df
+        cols = [self._meas_label, 'BlockTemp', 'FurnaceTemp']
+        out = []
+        if self.last_stat_key == 'minmax':
+            for c in cols:
+                out.append(f"{c}: min={df[c].min():.3f}, max={df[c].max():.3f}")
+        elif self.last_stat_key == 'corr':
+            corr = df[cols].corr()
+            out.append("Correlation matrix:")
+            out.extend(corr.to_string().splitlines())
+        else:
+            func = getattr(df[cols], self.last_stat_key)
+            res = func()
+            for c in cols:
+                out.append(f"{c}: {res[c]:.3f}")
+
+        self.txt_lastn.config(state='normal')
+        self.txt_lastn.delete('1.0', tk.END)
+        self.txt_lastn.insert(tk.END, "\n".join(out))
+        self.txt_lastn.config(state='disabled')
+
+
+    def _update_lastn_plot(self):
+        """Redraw Tab 6 plot with optional mean/min/max markers."""
+        if self._lastn_df is None:
+            return
+        df = self._lastn_df
+        ax = self.ax_lastn
+        ax.clear()
+
+        # plot data series
+        ax.plot(df['timestamp'], df[self._meas_label], label=self._meas_label)
+        ax.plot(df['timestamp'], df['BlockTemp'],           label='BlockTemp')
+        ax.plot(df['timestamp'], df['FurnaceTemp'],        label='FurnaceTemp')
+
+        # mean line
+        if self.show_mean_var_lastn.get():
+            m = df[self._meas_label].mean()
+            ax.axhline(m, linestyle='--', label='Mean')
+
+        # min marker
+        if self.show_min_var_lastn.get():
+            idx = df[self._meas_label].idxmin()
+            t, y = df.at[idx, 'timestamp'], df.at[idx, self._meas_label]
+            ax.plot(t, y, marker='x', linestyle='',
+                    markersize=10, markeredgewidth=2,
+                    color='red', label='Min')
+
+        # max marker
+        if self.show_max_var_lastn.get():
+            idx = df[self._meas_label].idxmax()
+            t, y = df.at[idx, 'timestamp'], df.at[idx, self._meas_label]
+            ax.plot(t, y, marker='o', linestyle='',
+                    markersize=8, markeredgewidth=2,
+                    color='red', label='Max')
+
+        # title & axes
+        ax.set_title("Displayed data", fontsize=14, fontweight='bold', pad=15)
+        ax.set_xlabel('Time [H:M:S]', fontsize=12, fontweight='bold', labelpad=10)
+        ax.set_ylabel('Value', fontsize=12, fontweight='bold', labelpad=10)
+        ax.xaxis.set_major_formatter(DateFormatter('%H:%M:%S'))
+        self.fig_lastn.autofmt_xdate()
+
+        # room for legend
+        self.fig_lastn.subplots_adjust(right=0.75, top=0.85)
+        ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1.0), borderaxespad=0)
+
+        self.canvas_lastn.draw()
+
 
 # ---------------------------------------------------------------------
 if __name__ == "__main__":
