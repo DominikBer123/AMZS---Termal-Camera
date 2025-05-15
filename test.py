@@ -29,11 +29,7 @@ from matplotlib.dates import DateFormatter
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import re
 import pandas as pd
-import csv
-import time
-from matplotlib.figure import Figure
-from matplotlib.dates import DateFormatter
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
 
 
 
@@ -79,7 +75,7 @@ class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Camera & Furnace Control")
-        self.geometry("900x800")
+        self.geometry("900x850")
 
         # --- Modern ttk style like original files --------------------
         style = ttk.Style(self)
@@ -1083,6 +1079,7 @@ class App(tk.Tk):
 
         # internal storage
         self._lastn_df = None
+        self.last_stat_key = None
 
 
     def _load_lastn_data(self):
@@ -1097,6 +1094,9 @@ class App(tk.Tk):
         self._update_lastn_buttons()
         # initialize selection = full
         self._clear_lastn_selection()
+        self._update_lastn_plot()
+        if self.last_stat_key is not None:
+            self._compute_lastn_stat(self.last_stat_key)
 
 
     def _update_lastn_buttons(self):
@@ -1109,8 +1109,10 @@ class App(tk.Tk):
                 btn.config(state='normal')
             else:
                 btn.config(state='disabled')
+        self._update_lastn_plot()
         if self.last_stat_key is not None:
             self._compute_lastn_stat(self.last_stat_key)
+        
 
 
     def _apply_last_n(self, n: int):
@@ -1119,9 +1121,9 @@ class App(tk.Tk):
             return
         self._lastn_df = self._analysis_df.tail(n)
         self.lbl_lastn_selected.config(text=f"Selected rows: {len(self._lastn_df)}")
+        self._update_lastn_plot()
         if self.last_stat_key is not None:
             self._compute_lastn_stat(self.last_stat_key)
-        self._update_lastn_plot()
         
 
 
@@ -1141,7 +1143,7 @@ class App(tk.Tk):
     def _compute_lastn_stat(self, stat_key: str):
         """Compute stats on last-N selection and display in its text box."""
         self.last_stat_key = stat_key
-        #print(self.last_stat_key)
+        print(self.last_stat_key)
 
         if self._lastn_df is None:
             return
