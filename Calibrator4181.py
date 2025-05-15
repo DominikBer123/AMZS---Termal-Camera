@@ -57,7 +57,7 @@ COMMAND_MAP: Dict[str, str] = {
     "heater_off":           "OUTP:STAT 0",
     "heater_duty":          "OUTP:DATA?",
     "set_emissivity":       "SOUR:EMIS {value}",
-    "set_units":            "UNIT:TEMP {C|F}",
+    "set_units":            "UNIT:TEMP {value}",
     "last_error":           "SYST:ERR?",
     "login_password":       "SYST:PASS:CEN 1234",
     "logout":               "SYST:PASS:CDIS",
@@ -185,7 +185,7 @@ class Calibrator4181:
     def set_units(self, units: str = "C") -> None:
         if units.upper() not in ("C", "F"):
             raise ValueError("Units must be 'C' or 'F'")
-        self.write(COMMAND_MAP["set_units"].format(C="C", F="F")[0:])  # keeps fmt
+        self.write(COMMAND_MAP["set_units"].format(value = units)[0:])  # keeps fmt
 
     # → diagnostics -----------------------------------------------------
 

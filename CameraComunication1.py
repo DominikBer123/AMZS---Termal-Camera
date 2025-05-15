@@ -145,14 +145,16 @@ class CameraCommunication:
 #        self.write(COMMAND_MAP["set_value_limit"].format(upper=upper, lower=lower))
 
     def set_value_limit(self, upper: int, lower: int) -> None:
-        upper_s = str(upper).rjust(4)
-        lower_s = str(lower).rjust(4)
+        print(upper, lower)
+        upper_s = str(upper).rjust(4, " ")
+        lower_s = str(lower).rjust(4, " ")
 
         cmd = COMMAND_MAP["set_value_limit"].format(
             upper=upper_s,
             lower=lower_s
         )
-        self.write(cmd)
+        print(cmd)
+        self.query(cmd)
 
     def set_emissivity(self, value: float) -> None:
         if not 0.80 <= value <= 1.00:

@@ -294,7 +294,7 @@ class App(tk.Tk):
             return
         def task():
             try:
-                self.cam.set_value_limit(upper, lower)
+                self.cam.set_value_limit(int(upper), int(lower))
                 self.log_cam.post("[CAM] SetLimits → OK")
             except Exception as e:
                 self.log_cam.post(f"[ERROR] SetLimits: {e}")
