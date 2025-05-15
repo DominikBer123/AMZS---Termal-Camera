@@ -27,9 +27,16 @@ import pandas as pd
 from matplotlib.figure import Figure
 from matplotlib.dates import DateFormatter
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from datetime import datetime
 import re
+import pandas as pd
+import csv
+import time
+from matplotlib.figure import Figure
 from matplotlib.dates import DateFormatter
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+
+
 
 # ---------------------------------------------------------------------
 # Thread‑safe logger helper
@@ -701,106 +708,89 @@ class App(tk.Tk):
     # ------------------------------------------------------------------
     # Tab 5 DATA COLLECTION
     # ------------------------------------------------------------------
+
+
     def _build_tab_data_analysis(self):
         """
         Adds a *Data Analysis* tab with:
-        • Row1 - CSV path entry + Load button
-        • Row2 - Statistic buttons (Mean, StdDev, Min/Max, Median, Correlation)
-        • Row3 - Scrolled text displaying results
-        • Row4 - Embedded matplotlib canvas with time-series plot
+        • Row1: CSV path entry + Load button
+        • Row2: Index range selectors + Apply + Clear + Show Mean toggle
+        • Row3: Statistic buttons (Mean, Std Dev, Min/Max, Median, Corr)
+        • Row4: Results display + Count label
+        • Row5: Embedded matplotlib canvas
         """
         page = ttk.Frame(self.nb)
         self.nb.add(page, text="Data Analysis")
 
-        # ---------- Row1: CSV path + Load ------------------------
+        # ---------- Row1: CSV path + Load + Count ------------------------
         row1 = ttk.Frame(page, padding=(10,6))
         row1.pack(fill="x")
-
         ttk.Label(row1, text="CSV path:").pack(side="left")
         self.ent_analysis_csv = ttk.Entry(row1, width=40)
-        self.ent_analysis_csv.insert(0, "./DATA_COLLECTED.csv")  # default path
+        self.ent_analysis_csv.insert(0, "./DATA_COLLECTED.csv")
         self.ent_analysis_csv.pack(side="left", padx=(2,8))
         ttk.Button(row1, text="Load", command=self._load_analysis_data).pack(side="left")
+        # Count label on right
+        self.lbl_count_num = ttk.Label(row1, text="Number of all elements in dataset: 0")
+        self.lbl_count_num.pack(side="right")
 
-        # ---------- Row2: Statistic Buttons -------------------------
+        # ---------- Row2: Index range + controls ---------------- + controls ----------------
         row2 = ttk.Frame(page, padding=(10,6))
         row2.pack(fill="x")
+        ttk.Label(row2, text="Index from:").pack(side="left")
+        self.ent_idx_start = ttk.Entry(row2, width=5)
+        self.ent_idx_start.pack(side="left", padx=(2,8))
+        ttk.Label(row2, text="to:").pack(side="left")
+        self.ent_idx_end = ttk.Entry(row2, width=5)
+        self.ent_idx_end.pack(side="left", padx=(2,8))
+        ttk.Button(row2, text="Apply", width=8, command=self._apply_analysis_range).pack(side="left", padx=4)
+        ttk.Button(row2, text="Clear", width=8, command=self._clear_analysis_selection).pack(side="left", padx=4)
+        self.show_mean_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row2, text="Show Mean", variable=self.show_mean_var,
+                        command=self._update_plot).pack(side="left", padx=(12,0))
 
+        # ---------- Row3: Statistic Buttons -------------------------
+        row3 = ttk.Frame(page, padding=(10,6))
+        row3.pack(fill="x")
         stats = [("Mean", "mean"), ("Std Dev", "std"),
                  ("Min/Max", "minmax"), ("Median", "median"),
                  ("Corr Matrix", "corr")]
         for label, key in stats:
-            ttk.Button(
-                row2,
-                text=label,
-                width=12,
-                command=lambda k=key: self._compute_analysis_stat(k)
+            ttk.Button(row3, text=label, width=12,
+                       command=lambda k=key: self._compute_analysis_stat(k)
             ).pack(side="left", padx=4)
 
-        # ---------- Row3: Results display ---------------------------
+        # ---------- Row4: Results + Count ---------------------------
+        row4 = ttk.Frame(page, padding=(10,6))
+        row4.pack(fill="both", expand=False)
+        self.lbl_count = ttk.Label(row4, text="Number of selcted\n elements: 0")
+        self.lbl_count.pack(side="left", padx=(0,12))
         self.txt_analysis = scrolledtext.ScrolledText(
-            page, state="disabled", height=6, font=("Consolas",10)
+            row4, state="disabled", height=6, font=("Consolas",10)
         )
-        self.txt_analysis.pack(fill="both", expand=False, padx=6, pady=6)
+        self.txt_analysis.pack(fill="both", expand=True)
 
-        # ---------- Row4: Plot area ----------------------------------
+        # ---------- Row5: Plot area ----------------------------------
         frame_plot = ttk.Frame(page, padding=(10,6))
         frame_plot.pack(fill="both", expand=True)
-
         self.fig_analysis = Figure(figsize=(6,4), dpi=100)
         self.ax_analysis = self.fig_analysis.add_subplot(111)
         self.canvas_analysis = FigureCanvasTkAgg(self.fig_analysis, master=frame_plot)
-        self.canvas_analysis.draw()
         self.canvas_analysis.get_tk_widget().pack(fill="both", expand=True)
 
-        # Internal storage for DataFrame
+        # Internal storage
         self._analysis_df = None
-        self._meas_label = None  # will be set on load
-
-    def _load_analysis_data(self):
-        """Simple CSV read: logs status with timestamp, reads headers for labels, builds DataFrame and plots"""
-        def log(msg):
-            ts = time.time()
-            print(f"[DATA] {time.strftime('%H:%M:%S', time.localtime(ts))} {msg}")
-
-        path = self.ent_analysis_csv.get().strip()
-        if not path:
-            log("Please enter a CSV file path.")
-            return
-        try:
-            with open(path, 'r', newline='') as f:
-                reader = csv.reader(f)
-                headers = next(reader)
-                # expect: timestamp, measurement, BlockTemp, FurnaceTemp
-                self._meas_label = headers[1]
-                rows = list(reader)
-        except Exception as e:
-            log(f"Error reading file: {e}")
-            return
-        if not rows:
-            log("CSV file is empty.")
-            return
-        log("Everything is connected!")
-        log("File read successfully!")
-        # build DataFrame
-        df = pd.DataFrame(rows, columns=headers)
-        # convert types
-        try:
-            df['timestamp'] = pd.to_datetime(df['timestamp'])
-            for col in [self._meas_label, 'BlockTemp', 'FurnaceTemp']:
-                df[col] = pd.to_numeric(df[col], errors='coerce')
-        except Exception as e:
-            log(f"Conversion error: {e}")
-            return
-        self._analysis_df = df
-        self._plot_analysis_data()
-
+        self._current_df = None  # for range selection
+    
     def _compute_analysis_stat(self, stat_key: str):
         """Computes statistics on loaded data and displays in text box"""
         if self._analysis_df is None:
             print("No data loaded. Please load a CSV first.")
             return
-        df = self._analysis_df
+        
+        if self._current_df is None:
+            self._current_df = self._analysis_df
+        df = self._current_df
         cols = [self._meas_label, 'BlockTemp', 'FurnaceTemp']
         out = []
 
@@ -822,40 +812,73 @@ class App(tk.Tk):
         self.txt_analysis.insert(tk.END, "\n".join(out))
         self.txt_analysis.config(state='disabled')
 
+    def _load_analysis_data(self):
+        """Load CSV, build DataFrame, update count, clear selection and plot full."""
+        path = self.ent_analysis_csv.get().strip()
+        if not path:
+            print("Please enter a CSV file path.")
+            return
+        try:
+            with open(path, 'r', newline='') as f:
+                reader = csv.reader(f)
+                headers = next(reader)
+                self._meas_label = headers[1]
+                rows = list(reader)
+        except Exception as e:
+            print(f"Error reading file: {e}")
+            return
+        df = pd.DataFrame(rows, columns=headers)
+        df['timestamp'] = pd.to_datetime(df['timestamp'])
+        for col in [self._meas_label, 'BlockTemp', 'FurnaceTemp']:
+            df[col] = pd.to_numeric(df[col], errors='coerce')
 
+        self._analysis_df = df
+        self.lbl_count_num.config(text=f"Number of all elements in dataset: {len(self._analysis_df)}")
+        self._clear_analysis_selection()
 
-    def _plot_analysis_data(self):
-        """Plots time-series data on the matplotlib canvas"""
-        df = self._analysis_df
+    def _apply_analysis_range(self):
+        """Filter DataFrame by entered start/end indices, update count and plot."""
+        if self._analysis_df is None:
+            return
+        try:
+            start = int(self.ent_idx_start.get())
+            end = int(self.ent_idx_end.get()) + 1
+        except ValueError:
+            return
+        self._current_df = self._analysis_df.iloc[start:end]
+        self.lbl_count.config(text=f"Number of selcted\n elements: {len(self._analysis_df)}")
+        self._update_plot()
 
+    def _clear_analysis_selection(self):
+        """Reset index entries, use full DataFrame, clear stats/text and replot."""
+        self.ent_idx_start.delete(0, tk.END)
+        self.ent_idx_end.delete(0, tk.END)
+        self._current_df = self._analysis_df.copy()
+        self.lbl_count.config(text=f"Number of selcted\n elements: {len(self._current_df) if self._current_df is not None else 0}")
+        self.txt_analysis.config(state='normal')
+        self.txt_analysis.delete('1.0', tk.END)
+        self.txt_analysis.config(state='disabled')
+        self._update_plot()
+
+    def _update_plot(self):
+        """Redraw plot based on current_df and optional mean line."""
+        if self._current_df is None:
+            return
+        df = self._current_df
         self.ax_analysis.clear()
         self.ax_analysis.plot(df['timestamp'], df[self._meas_label], label=self._meas_label)
-        self.ax_analysis.plot(df['timestamp'], df['BlockTemp'],       label='BlockTemp')
-        self.ax_analysis.plot(df['timestamp'], df['FurnaceTemp'],    label='FurnaceTemp')
-
-        # — Set labels to fontsize 12 and bold —
-        self.ax_analysis.set_xlabel(
-            'Time [H:M:S]',
-            fontsize=12,
-            fontweight='bold'
-        )
-        self.ax_analysis.set_ylabel(
-            'Temperature [°C]',
-            fontsize=12,
-            fontweight='bold'
-        )
-
-        # — Add title —
-        self.ax_analysis.set_title(
-            'Mesuered data',
-            fontsize=12,
-            fontweight='bold'
-        )
-
+        self.ax_analysis.plot(df['timestamp'], df['BlockTemp'], label='BlockTemp')
+        self.ax_analysis.plot(df['timestamp'], df['FurnaceTemp'], label='FurnaceTemp')
+        if self.show_mean_var.get():
+            m = df[self._meas_label].mean()
+            self.ax_analysis.axhline(m, linestyle='--', label='Mean')
+        self.ax_analysis.set_xlabel('Time [H:M:S]', fontsize=12, fontweight='bold')
+        self.ax_analysis.set_ylabel('Value', fontsize=12, fontweight='bold')
         self.ax_analysis.legend(loc='best')
         self.ax_analysis.xaxis.set_major_formatter(DateFormatter('%H:%M:%S'))
         self.fig_analysis.autofmt_xdate()
         self.canvas_analysis.draw()
+
 
     
 
