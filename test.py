@@ -91,8 +91,9 @@ class App(tk.Tk):
         )
         style.map(
             self.BTN,
-            background=[("active", "#008dff"), ("disabled", "#7aa5c7")],
+            background=[("active", "#008dff"), ("disabled", "#003057")],
         )
+        
 
         # Notebook with 3 tabs
         nb = ttk.Notebook(self)
@@ -726,7 +727,8 @@ class App(tk.Tk):
         self.ent_analysis_csv = ttk.Entry(row1, width=40)
         self.ent_analysis_csv.insert(0, "./DATA_COLLECTED.csv")
         self.ent_analysis_csv.pack(side="left", padx=(2,8))
-        ttk.Button(row1, text="Load", command=self._load_analysis_data).pack(side="left")
+        ttk.Button(row1, text="Load", style=self.BTN,command=self._load_analysis_data).pack(side="left")
+
         # Count label on right
         self.lbl_count_num = ttk.Label(row1, text="Number of all elements in dataset: 0")
         self.lbl_count_num.pack(side="right")
@@ -744,8 +746,8 @@ class App(tk.Tk):
         self.ent_idx_end = ttk.Entry(row2, width=5)
         self.ent_idx_end.insert(0, "0")
         self.ent_idx_end.pack(side="left", padx=(2,8))
-        ttk.Button(row2, text="Apply", width=8, command=self._apply_analysis_range).pack(side="left", padx=4)
-        ttk.Button(row2, text="Clear", width=8, command=self._clear_analysis_selection).pack(side="left", padx=4)
+        ttk.Button(row2, text="Apply", style=self.BTN, width=8, command=self._apply_analysis_range).pack(side="left", padx=4)
+        ttk.Button(row2, text="Clear",style=self.BTN, width=8, command=self._clear_analysis_selection).pack(side="left", padx=4)
 
         # --- new sub‐frame for the three toggles ---
         toggles = ttk.Frame(row2)
@@ -774,7 +776,7 @@ class App(tk.Tk):
                  ("Min/Max", "minmax"), ("Median", "median"),
                  ("Corr Matrix", "corr")]
         for label, key in stats:
-            ttk.Button(row3, text=label, width=12,
+            ttk.Button(row3, text=label,style=self.BTN, width=12,
                        command=lambda k=key: self._compute_analysis_stat(k)
             ).pack(side="left", padx=4)
 
@@ -978,9 +980,6 @@ class App(tk.Tk):
         if self.fur: self.fur.close()
         self.destroy()
 
-    # ------------------------------------------------------------------
-    # Tab 6: LAST-N DATA ANALYSIS
-    # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
     # Tab 6: LAST-N DATA ANALYSIS (with disabling of too-big buttons)
@@ -996,8 +995,8 @@ class App(tk.Tk):
         self.ent_lastn_csv = ttk.Entry(row1, width=40)
         self.ent_lastn_csv.insert(0, "./DATA_COLLECTED.csv")
         self.ent_lastn_csv.pack(side="left", padx=(2,8))
-        ttk.Button(row1, text="Load", command=self._load_lastn_data).pack(side="left")
-        self.lbl_lastn_total = ttk.Label(row1, text="Total rows: 0")
+        ttk.Button(row1, text="Load",style=self.BTN, command=self._load_lastn_data).pack(side="left")
+        self.lbl_lastn_total = ttk.Label(row1, text="Total measurements: 0")
         self.lbl_lastn_total.pack(side="right")
 
         # Row2: All Last-N buttons + Clear
@@ -1008,7 +1007,7 @@ class App(tk.Tk):
 
         for n in (5, 10, 20, 50):
             btn = ttk.Button(
-                row2, text=f"Last {n}", width=8,
+                row2, text=f"Last {n}",style=self.BTN, width=8,
                 command=lambda n=n: self._apply_last_n(n)
             )
             btn.pack(side="left", padx=4)
@@ -1023,7 +1022,7 @@ class App(tk.Tk):
 
         for n in (100, 200, 500, 1000):
             btn = ttk.Button(
-                row25, text=f"Last {n}", width=8,
+                row25, text=f"Last {n}",style=self.BTN, width=8,
                 command=lambda n=n: self._apply_last_n(n)
             )
             btn.pack(side="left", padx=4)
@@ -1031,7 +1030,7 @@ class App(tk.Tk):
 
 
         ttk.Button(
-            row25, text="Select all", width=8,
+            row25, text="Select all",style=self.BTN, width=8,
             command=self._clear_lastn_selection
         ).pack(side="left", padx=(20,0))
 
@@ -1057,7 +1056,7 @@ class App(tk.Tk):
                  ("Corr Matrix","corr")]
         for label,key in stats:
             ttk.Button(
-                row4, text=label, width=12,
+                row4, text=label,style=self.BTN, width=12,
                 command=lambda k=key: self._compute_lastn_stat(k)
             ).pack(side="left", padx=4)
 
@@ -1089,7 +1088,7 @@ class App(tk.Tk):
         if self._analysis_df is None:
             return
         total = len(self._analysis_df)
-        self.lbl_lastn_total.config(text=f"Total rows: {total}")
+        self.lbl_lastn_total.config(text=f"Total measurements: {total}")
         # enable/disable Last-N buttons
         self._update_lastn_buttons()
         # initialize selection = full
@@ -1100,7 +1099,7 @@ class App(tk.Tk):
 
 
     def _update_lastn_buttons(self):
-        """Enable only those Last-N buttons where N <= total rows."""
+        """Enable only those Last-N buttons where N <= Total measurements."""
         if self._analysis_df is None:
             return
         total = len(self._analysis_df)
@@ -1136,6 +1135,9 @@ class App(tk.Tk):
         self.txt_lastn.config(state='normal')
         self.txt_lastn.delete('1.0', tk.END)
         self.txt_lastn.config(state='disabled')
+        self._update_lastn_plot()
+        if self.last_stat_key is not None:
+            self._compute_lastn_stat(self.last_stat_key)
         
 
 
