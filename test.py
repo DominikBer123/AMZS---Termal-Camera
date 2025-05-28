@@ -29,7 +29,7 @@ from matplotlib.dates import DateFormatter
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import re
 import pandas as pd
-
+from datetime import timedelta
 
 
 
@@ -112,6 +112,7 @@ class App(tk.Tk):
         self._build_tab_data_colection()
         self._build_tab_data_analysis()
         self._build_tab_lastn_data_analysis()
+        self._build_tab_lastt_data_analysis()
         
 
         # Disable control pages until devices connect
@@ -1062,7 +1063,7 @@ class App(tk.Tk):
 
         # Row5: Results display + selected count
         row5 = ttk.Frame(page, padding=(10,6)); row5.pack(fill="both", expand=False)
-        self.lbl_lastn_selected = ttk.Label(row5, text="Selected rows: 0")
+        self.lbl_lastn_selected = ttk.Label(row5, text="Samples selected: 0")
         self.lbl_lastn_selected.pack(side="left", padx=(0,12))
         self.txt_lastn = scrolledtext.ScrolledText(
             row5, state="disabled", height=6, font=("Consolas",10)
@@ -1119,7 +1120,7 @@ class App(tk.Tk):
         if self._analysis_df is None:
             return
         self._lastn_df = self._analysis_df.tail(n)
-        self.lbl_lastn_selected.config(text=f"Selected rows: {len(self._lastn_df)}")
+        self.lbl_lastn_selected.config(text=f"Samples selected: {len(self._lastn_df)}")
         self._update_lastn_plot()
         if self.last_stat_key is not None:
             self._compute_lastn_stat(self.last_stat_key)
@@ -1131,7 +1132,7 @@ class App(tk.Tk):
         if self._analysis_df is None:
             return
         self._lastn_df = self._analysis_df.copy()
-        self.lbl_lastn_selected.config(text=f"Selected rows: {len(self._lastn_df)}")
+        self.lbl_lastn_selected.config(text=f"Samples selected: {len(self._lastn_df)}")
         self.txt_lastn.config(state='normal')
         self.txt_lastn.delete('1.0', tk.END)
         self.txt_lastn.config(state='disabled')
@@ -1217,6 +1218,234 @@ class App(tk.Tk):
         ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1.0), borderaxespad=0)
 
         self.canvas_lastn.draw()
+
+        # ------------------------------------------------------------------
+    # Tab 7: LAST-TIME DATA ANALYSIS (with disabling of too-big buttons)
+    # ------------------------------------------------------------------
+
+    def _build_tab_lastt_data_analysis(self):
+        page = ttk.Frame(self.nb)
+        self.nb.add(page, text="Last-Time Analysis")
+
+        # Row1: CSV path + Load + total duration
+        row1 = ttk.Frame(page, padding=(10,6)); row1.pack(fill="x")
+        ttk.Label(row1, text="CSV path:").pack(side="left")
+        self.ent_lastt_csv = ttk.Entry(row1, width=40)
+        self.ent_lastt_csv.insert(0, "./DATA_COLLECTED.csv")
+        self.ent_lastt_csv.pack(side="left", padx=(2,8))
+        ttk.Button(
+            row1, text="Load", style=self.BTN, 
+            command=self._load_lastt_data
+        ).pack(side="left")
+        self.lbl_lastt_total = ttk.Label(row1, text="Total duration: 0 s")
+        self.lbl_lastt_total.pack(side="right")
+
+        # Row2: time-window buttons + Clear
+        row2 = ttk.Frame(page, padding=(10,6)); row2.pack(fill="x")
+        self.lastt_buttons = {}
+        # define windows in seconds
+        windows = [5, 10, 30, 60, 120, 300, 600]
+        for sec in windows:
+            label = f"Last {sec}s" if sec < 60 else f"Last {sec//60} m"
+            btn = ttk.Button(
+                row2, text=label, style=self.BTN, width=10,
+                command=lambda sec=sec: self._apply_last_t(sec)
+            )
+            btn.pack(side="left", padx=4)
+            self.lastt_buttons[sec] = btn
+
+        ttk.Button(
+            row2, text="Select all", style=self.BTN, width=10,
+            command=self._clear_lastt_selection
+        ).pack(side="left", padx=(20,0))
+
+        # Row3: Show Mean/Min/Max toggles
+        row3 = ttk.Frame(page, padding=(10,6)); row3.pack(fill="x")
+        self.show_mean_var_lastt = tk.BooleanVar(value=False)
+        self.show_min_var_lastt  = tk.BooleanVar(value=False)
+        self.show_max_var_lastt  = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            row3, text="Show Mean",
+            variable=self.show_mean_var_lastt,
+            command=self._update_lastt_plot
+        ).pack(side="left")
+        ttk.Checkbutton(
+            row3, text="Show Min",
+            variable=self.show_min_var_lastt,
+            command=self._update_lastt_plot
+        ).pack(side="left", padx=(8,0))
+        ttk.Checkbutton(
+            row3, text="Show Max",
+            variable=self.show_max_var_lastt,
+            command=self._update_lastt_plot
+        ).pack(side="left", padx=(8,0))
+
+        # Row4: statistic buttons
+        row4 = ttk.Frame(page, padding=(10,6)); row4.pack(fill="x")
+        stats = [("Mean","mean"),("Std Dev","std"),
+                ("Min/Max","minmax"),("Median","median"),
+                ("Corr Matrix","corr")]
+        for label,key in stats:
+            ttk.Button(
+                row4, text=label, style=self.BTN, width=12,
+                command=lambda k=key: self._compute_lastt_stat(k)
+            ).pack(side="left", padx=4)
+
+        # Row5: results + selected count
+        row5 = ttk.Frame(page, padding=(10,6)); row5.pack(fill="both", expand=False)
+        self.lbl_lastt_selected = ttk.Label(row5, text="Samples selected: 0")
+        self.lbl_lastt_selected.pack(side="left", padx=(0,12))
+        self.txt_lastt = scrolledtext.ScrolledText(
+            row5, state="disabled", height=6, font=("Consolas",10)
+        )
+        self.txt_lastt.pack(fill="both", expand=True)
+
+        # Row6: plot area
+        frame_plot = ttk.Frame(page, padding=(10,6)); frame_plot.pack(fill="both", expand=True)
+        self.fig_lastt = Figure(figsize=(6,4), dpi=100)
+        self.ax_lastt  = self.fig_lastt.add_subplot(111)
+        self.canvas_lastt = FigureCanvasTkAgg(self.fig_lastt, master=frame_plot)
+        self.canvas_lastt.get_tk_widget().pack(fill="both", expand=True)
+
+        # internal storage
+        self._lastt_df      = None
+        self.lastt_stat_key = None
+
+
+    def _load_lastt_data(self):
+        """Load CSV via existing loader, update duration & button states."""
+        self.lastt_stat_key = None
+        self._load_analysis_data()   # fills self._analysis_df
+        if self._analysis_df is None:
+            return
+        df = self._analysis_df
+        # compute total duration (in seconds)
+        total_secs = (df['timestamp'].iloc[-1] - df['timestamp'].iloc[0]).total_seconds()
+        self.lbl_lastt_total.config(text=f"Total duration: {int(total_secs)} s")
+        self._update_lastt_buttons()
+        self._clear_lastt_selection()
+        self._update_lastt_plot()
+        if self.lastt_stat_key:
+            self._compute_lastt_stat(self.lastt_stat_key)
+
+
+    def _update_lastt_buttons(self):
+        """Enable only those time-window buttons where window ≤ total duration."""
+        if self._analysis_df is None:
+            return
+        df = self._analysis_df
+        total_secs = (df['timestamp'].iloc[-1] - df['timestamp'].iloc[0]).total_seconds()
+        for sec, btn in self.lastt_buttons.items():
+            btn.config(state='normal' if total_secs >= sec else 'disabled')
+        self._update_lastt_plot()
+        if self.lastt_stat_key:
+            self._compute_lastt_stat(self.lastt_stat_key)
+
+
+    def _apply_last_t(self, sec: int):
+        """Select the last sec seconds worth of data."""
+        if self._analysis_df is None:
+            return
+        df = self._analysis_df
+        cutoff = df['timestamp'].max() - timedelta(seconds=sec)
+        self._lastt_df = df[df['timestamp'] >= cutoff]
+        self.lbl_lastt_selected.config(
+            text=f"Samples selected: {len(self._lastt_df)}"
+        )
+        self._update_lastt_plot()
+        if self.lastt_stat_key:
+            self._compute_lastt_stat(self.lastt_stat_key)
+
+
+    def _clear_lastt_selection(self):
+        """Reset to full dataset, clear stats/text, and replot."""
+        if self._analysis_df is None:
+            return
+        self._lastt_df = self._analysis_df.copy()
+        self.lbl_lastt_selected.config(
+            text=f"Samples selected: {len(self._lastt_df)}"
+        )
+        self.txt_lastt.config(state='normal')
+        self.txt_lastt.delete('1.0', tk.END)
+        self.txt_lastt.config(state='disabled')
+        self._update_lastt_plot()
+        if self.lastt_stat_key:
+            self._compute_lastt_stat(self.lastt_stat_key)
+
+    def _compute_lastt_stat(self, stat_key: str):
+        """Compute stats on last-T selection and display in its text box."""
+        self.lastt_stat_key = stat_key
+        if self._lastt_df is None:
+            return
+
+        df = self._lastt_df
+        cols = [self._meas_label, 'BlockTemp', 'FurnaceTemp']
+        out = []
+
+        if stat_key == 'minmax':
+            for c in cols:
+                out.append(f"{c}: min={df[c].min():.3f}, max={df[c].max():.3f}")
+        elif stat_key == 'corr':
+            corr = df[cols].corr()
+            out.append("Correlation matrix:")
+            out.extend(corr.to_string().splitlines())
+        else:
+            func = getattr(df[cols], stat_key)
+            res = func()
+            for c in cols:
+                out.append(f"{c}: {res[c]:.3f}")
+
+        # dump into your Last-T text box
+        self.txt_lastt.config(state='normal')
+        self.txt_lastt.delete('1.0', tk.END)
+        self.txt_lastt.insert(tk.END, "\n".join(out))
+        self.txt_lastt.config(state='disabled')
+
+
+    def _update_lastt_plot(self):
+        """Redraw Tab 7 plot with optional mean/min/max markers."""
+        if self._lastt_df is None:
+            return
+
+        df = self._lastt_df
+        ax = self.ax_lastt
+        ax.clear()
+
+        # your three series
+        ax.plot(df['timestamp'], df[self._meas_label], label=self._meas_label)
+        ax.plot(df['timestamp'], df['BlockTemp'],    label='BlockTemp')
+        ax.plot(df['timestamp'], df['FurnaceTemp'],  label='FurnaceTemp')
+
+        # optional mean line
+        if self.show_mean_var_lastt.get():
+            m = df[self._meas_label].mean()
+            ax.axhline(m, linestyle='--', label='Mean')
+
+        # optional min marker
+        if self.show_min_var_lastt.get():
+            idx = df[self._meas_label].idxmin()
+            t, y = df.at[idx, 'timestamp'], df.at[idx, self._meas_label]
+            ax.plot(t, y, marker='x', linestyle='', markersize=10, markeredgewidth=2, color='red', label='Min')
+
+        # optional max marker
+        if self.show_max_var_lastt.get():
+            idx = df[self._meas_label].idxmax()
+            t, y = df.at[idx, 'timestamp'], df.at[idx, self._meas_label]
+            ax.plot(t, y, marker='o', linestyle='', markersize=8, markeredgewidth=2, color='red', label='Max')
+
+        # title/axes formatting
+        ax.set_title("Displayed data", fontsize=14, fontweight='bold', pad=15)
+        ax.set_xlabel('Time [H:M:S]', fontsize=12, fontweight='bold', labelpad=10)
+        ax.set_ylabel('Value',      fontsize=12, fontweight='bold', labelpad=10)
+        ax.xaxis.set_major_formatter(DateFormatter('%H:%M:%S'))
+        self.fig_lastt.autofmt_xdate()
+
+        # legend to the side
+        self.fig_lastt.subplots_adjust(right=0.75, top=0.85)
+        ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1.0), borderaxespad=0)
+
+        self.canvas_lastt.draw()
+
 
 
 # ---------------------------------------------------------------------
