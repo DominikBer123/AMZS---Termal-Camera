@@ -117,10 +117,9 @@ class App(tk.Tk):
 
         # Disable control pages until devices connect
         
-        nb.tab(1, state="disabled")
+        #nb.tab(1, state="disabled")
         nb.tab(2, state="disabled")
-        
-        # nb.tab(3, if(np.tab_id.state=1 ==True and np.tab_id.state=1 ==True) state="enable" else: state ="disabled")
+        nb.tab(3, state ="disabled")
 
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -186,6 +185,7 @@ class App(tk.Tk):
             self.log_conn.post(f"[CAM] Status → {status}")
             self.after(0, lambda: self._set_led(self.cnv_cam_conn, self.led_cam_conn, True))
             self.after(0, lambda: self.nb.tab(1, state="normal"))
+            self.after(0, self._maybe_enable_control_tab)
         except Exception as e:
             self.log_conn.post(f"[ERROR] Camera: {e}")
             self.after(0, lambda: self._set_led(self.cnv_cam_conn, self.led_cam_conn, False))
@@ -208,12 +208,19 @@ class App(tk.Tk):
             self.log_conn.post(f"[FUR] {idn}")
             self.after(0, lambda: self._set_led(self.cnv_fur_conn, self.led_fur_conn, True))
             self.after(0, lambda: self.nb.tab(2, state="normal"))
+            self.after(0, self._maybe_enable_control_tab)
         except Exception as e:
             self.log_conn.post(f"[ERROR] Furnace: {e}")
             self.after(0, lambda: self._set_led(self.cnv_fur_conn, self.led_fur_conn, False))
 
     def _set_led(self, canvas: tk.Canvas, item: int, on: bool):
         canvas.itemconfig(item, fill="#34c759" if on else "#ff3b30")
+
+    def _maybe_enable_control_tab(self):
+        # only enable tab 3 when both camera and furnace are connected
+        if (self.cam is not None) and (self.fur is not None):
+            self.nb.tab(3, state="normal")
+
 
     # =================================================================
     # TAB 2  -CAMERA control
@@ -235,7 +242,7 @@ class App(tk.Tk):
         columns.pack(fill="both", expand=False)
         lf_init = ttk.LabelFrame(columns, text="Initialization", padding=8)
         lf_setup = ttk.LabelFrame(columns, text="Setup",        padding=8)
-        lf_meas  = ttk.LabelFrame(columns, text="Measurements",  padding=8)
+        lf_meas  = ttk.LabelFrame(columns, text="Monitor Mode",  padding=8)
         lf_init.grid(row=0, column=0, sticky="nsew", padx=(0,8))
         lf_setup.grid(row=0, column=1, sticky="nsew", padx=(0,8))
         lf_meas.grid(row=0, column=2, sticky="nsew")
@@ -267,6 +274,18 @@ class App(tk.Tk):
                    command=self._cam_cmd_set_emissivity).grid(row=0, column=0, padx=(0,4))
         self.ent_em = ttk.Entry(frm_em, width=5); self.ent_em.insert(0,"0.97")
         self.ent_em.grid(row=0, column=1)
+        
+        # ── Clear camera buffer: send status 50× ────────────────────
+        row += 1
+        frm_clear = ttk.Frame(lf_setup)
+        frm_clear.grid(row=row, column=0, sticky="w", pady=(8,0))
+        ttk.Button(
+            frm_clear,
+            text="Clear camera buffer",
+            style=self.BTN,
+            width=18,
+            command=self._cam_cmd_clear_buffer
+        ).pack(side="left")
 
         # -- Measurement buttons
         row = 0
@@ -282,6 +301,21 @@ class App(tk.Tk):
         self.log_cam = GuiLogger(log)
 
     # --- Camera command wrappers ------------------------------------
+    def _cam_cmd_clear_buffer(self):
+        """Send 50 status requests to the camera to flush its buffer."""
+        if not self.cam:
+            messagebox.showinfo("Not connected", "Connect camera first.")
+            return
+
+        def task():
+            for i in range(1, 51):
+                # block=True runs synchronously in this thread and still logs
+                self._cam_run_driver("status_request", f"Status #{i}", block=True)
+            # final note
+            self.after(0, lambda: self.log_cam.post("[CAM] Buffer clear complete"))
+
+        threading.Thread(target=task, daemon=True).start()
+
     def _cam_cmd_auto_focus(self):      self._cam_run_driver("auto_focus", "AutoFocus")
     def _cam_cmd_alarm_settings(self):  self._cam_run_driver("alarm_settings", "AlarmSettings")
     def _cam_cmd_enter_monitor(self):   self._cam_run_driver("enter_monitor_mode", "EnterMonitor",
