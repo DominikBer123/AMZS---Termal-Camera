@@ -1,18 +1,4 @@
-#!/usr/bin/env python3
-"""combined_ui.py  -Simple three‑tab GUI for connecting & controlling
-both the Fluke418x IR furnace ("Furnace") and the camera.
 
-Tabs
-====
-1. **Connection**    - connect to both devices and see live LEDs + log
-2. **Camera**        - all camera commands + monitor‑mode LED
-3. **Furnace**       - all furnace commands + heater LED & units label
-4. **Data collcection will start collecting data from both samples
-
-The look‑and‑feel, button layout, and indicators are lifted directly from
-*TestCamera.py* and *TestCalibrator4181.py* but condensed into a single
-window so a student can run the whole lab from one script.
-"""
 
 from __future__ import annotations
 import tkinter as tk
@@ -117,7 +103,7 @@ class App(tk.Tk):
 
         # Disable control pages until devices connect
         
-        #nb.tab(1, state="disabled")
+        nb.tab(1, state="disabled")
         nb.tab(2, state="disabled")
         nb.tab(3, state ="disabled")
 
@@ -534,23 +520,12 @@ class App(tk.Tk):
             threading.Thread(target=task, daemon=True).start()
             return None
 
-    # ------------------------------------------------------------------
-    #  Global mapping ‒ camera measurement → (driver method, CSV column)
-    # ------------------------------------------------------------------
-    
 
     # ------------------------------------------------------------------
     # TAB 4  - DATA COLLECTION  (inputs on row‑1, buttons on row‑2)
     # ------------------------------------------------------------------
 
-    def _build_tab_data_colection(self):
-        """
-        Adds a *Data* tab with:
-        • Row1 - file‑path, sample‑time, camera‑value dropdown
-        • Row2 - Start / Stop buttons and recording LED
-        • A scrolling log underneath
-        """
-        
+    def _build_tab_data_colection(self):        
         page = ttk.Frame(self.nb)
         self.nb.add(page, text="Data Collection")
 
@@ -744,14 +719,7 @@ class App(tk.Tk):
 
 
     def _build_tab_data_analysis(self):
-        """
-        Adds a *Data Analysis* tab with:
-        • Row1: CSV path entry + Load button
-        • Row2: Index range selectors + Apply + Clear + Show Mean toggle
-        • Row3: Statistic buttons (Mean, Std Dev, Min/Max, Median, Corr)
-        • Row4: Results display + Count label
-        • Row5: Embedded matplotlib canvas
-        """
+
         page = ttk.Frame(self.nb)
         self.nb.add(page, text="Data Analysis")
 
@@ -868,18 +836,28 @@ class App(tk.Tk):
         self.txt_analysis.config(state='disabled')
 
     def _clear_analysis_selection(self):
-        """Reset index entries, use full DataFrame, clear stats/text and replot."""
-        self.ent_idx_start.delete(0, tk.END)
-        self.ent_idx_end.delete(0, tk.END)
+        # 1) reset the DataFrame slice
         self._current_df = self._analysis_df.copy()
-        self.lbl_count.config(text=f"Number of selected\n elements: {len(self._analysis_df) if self._analysis_df is not None else 0}")
+
+        # 2) reset the entries to exactly the new DataFrame’s bounds
+        self.ent_idx_start.delete(0, tk.END)
+        self.ent_idx_start.insert(0, "0")
+        self.ent_idx_end.delete(0, tk.END)
+        # since _apply_analysis_range does end+1, here we label last index = len-1
+        self.ent_idx_end.insert(0, str(len(self._analysis_df) - 1))
+
+        # 3) update the “selected count” label
+        self.lbl_count.config(
+            text=f"Number of selected\n elements: {len(self._current_df)}"
+        )
+
+        # 4) clear the stats box
         self.txt_analysis.config(state='normal')
-        self.ent_idx_start.insert(0,"0")
-        if self._analysis_df is not None:
-            self.ent_idx_start.delete(0, tk.END)
-            self.ent_idx_start.insert(0,"0")
-            self.ent_idx_end.delete(0, tk.END)
-            self.ent_idx_end.insert(0,str(len(self._analysis_df)))
+        self.txt_analysis.delete('1.0', tk.END)
+        self.txt_analysis.config(state='disabled')
+
+        # 5) re-draw the plot
+        self._update_plot()
         
 
         
